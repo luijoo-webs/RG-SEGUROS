@@ -6,7 +6,7 @@ Se pegan en Supabase -> Authentication -> Emails -> Templates (asunto y cuerpo).
 """
 from pathlib import Path
 
-LOGO = "https://luijoo-webs.github.io/RG-SEGUROS/assets/logo-rg.png"  # cambiar al dominio final cuando se publique
+LOGO = "https://rgasesoriasyseguros.com/assets/logo-rg.png"
 
 BASE = """<div style="background:#f4f5f9;padding:28px 12px;font-family:Arial,Helvetica,sans-serif;color:#111633">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden">

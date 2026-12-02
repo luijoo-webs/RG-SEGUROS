@@ -26,7 +26,7 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "
 
 export function armarCorreo(d: { nombre: string; codigo: string; texto: string; asesor: string | null }, enlace: string) {
   const asunto = `Respuesta a tu solicitud ${d.codigo} · RG Asesorías y Seguros`;
-  const logo = (Deno.env.get("SITE_URL") || "https://luijoo-webs.github.io/RG-SEGUROS").replace(/\/+$/, "") + "/assets/logo-rg.png";
+  const logo = (Deno.env.get("SITE_URL") || "https://rgasesoriasyseguros.com").replace(/\/+$/, "") + "/assets/logo-rg.png";
   const quien = d.asesor ? `${esc(d.asesor)}, de nuestro equipo,` : "Nuestro equipo";
   const html = `<div style="background:#f4f5f9;padding:28px 12px;font-family:Arial,Helvetica,sans-serif;color:#111633">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;background:#ffffff">
