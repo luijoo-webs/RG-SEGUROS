@@ -26,10 +26,11 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "
 
 export function armarCorreo(d: { nombre: string; codigo: string; texto: string; asesor: string | null }, enlace: string) {
   const asunto = `Respuesta a tu solicitud ${d.codigo} · RG Asesorías y Seguros`;
+  const logo = (Deno.env.get("SITE_URL") || "https://luijoo-webs.github.io/RG-SEGUROS").replace(/\/+$/, "") + "/assets/logo-rg.png";
   const quien = d.asesor ? `${esc(d.asesor)}, de nuestro equipo,` : "Nuestro equipo";
   const html = `<div style="background:#f4f5f9;padding:28px 12px;font-family:Arial,Helvetica,sans-serif;color:#111633">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;background:#ffffff">
-<tr><td style="background:#0f1a45;padding:22px 28px;color:#ffffff;font-size:13px;letter-spacing:3px;text-transform:uppercase;font-weight:bold">RG Asesorías y Seguros</td></tr>
+<tr><td style="background:#0f1a45;padding:18px 28px;color:#ffffff;font-size:13px;letter-spacing:3px;text-transform:uppercase;font-weight:bold"><img src="${esc(logo)}" width="44" height="44" alt="RG" style="vertical-align:middle;border-radius:50%;background:#ffffff;margin-right:12px">RG Asesorías y Seguros</td></tr>
 <tr><td style="padding:28px">
   <p style="margin:0 0 6px;font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#223883;font-weight:bold">Solicitud ${esc(d.codigo)}</p>
   <h1 style="margin:0 0 16px;font-size:22px;line-height:1.25">Hola ${esc(d.nombre)}, tienes una respuesta</h1>

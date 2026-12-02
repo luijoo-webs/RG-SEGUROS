@@ -134,7 +134,7 @@ export async function manejar(req: Request): Promise<Response> {
 /** Google Gemini (plan gratuito de AI Studio). Se usa cuando existe GEMINI_API_KEY. */
 async function conGemini(clave: string, mensajes: Mensaje[]): Promise<[number, Record<string, unknown>]> {
   // El plan gratuito a veces responde "alta demanda" (503) o cupo agotado (429): se prueba el siguiente modelo
-  const modelos = (Deno.env.get("GEMINI_MODELO") || "gemini-flash-latest,gemini-flash-lite-latest,gemini-2.5-flash").split(",").map((m) => m.trim()).filter(Boolean);
+  const modelos = (Deno.env.get("GEMINI_MODELO") || "gemini-flash-lite-latest,gemini-flash-latest,gemini-2.5-flash").split(",").map((m) => m.trim()).filter(Boolean);
   let modelo = modelos[0], cupoAgotado = false;
   try {
     // deno-lint-ignore no-explicit-any
@@ -147,7 +147,7 @@ async function conGemini(clave: string, mensajes: Mensaje[]): Promise<[number, R
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: INSTRUCCIONES }] },
             contents: mensajes.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
-            generationConfig: { maxOutputTokens: 2048, temperature: 0.4 },
+            generationConfig: { maxOutputTokens: 900, temperature: 0.4 },
           }),
           signal: AbortSignal.timeout(20000),
         });
