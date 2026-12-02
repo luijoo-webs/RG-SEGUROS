@@ -1664,7 +1664,7 @@ main > #seguros.cabeza { padding-top: clamp(40px, 4.5vw, 56px); }
       <button class="chip" type="button" data-ask="¿Qué seguro me conviene para mi carro o moto?">Seguro para mi vehículo</button>
       <button class="chip" type="button" data-ask="¿Qué debo hacer si tengo un siniestro?">Tuve un siniestro</button>
       <button class="chip" type="button" data-ask="¿Qué seguros ofrecen para empresas?">Seguros para empresas</button>
-      <button class="chip" type="button" data-ask="¿Qué es un seguro de cumplimiento y cuándo lo necesito?">Póliza de cumplimiento</button>
+      <button class="chip" type="button" data-ask="Ayúdame a armar un plan de protección para mi familia">Plan para mi familia</button>
     </div>
     <form class="rgai__form" id="rgai-form" action="#" method="post">
       <label class="visually-hidden" for="rgai-input">Escribe tu pregunta</label>
@@ -2223,23 +2223,40 @@ window.RG = (function () {
   pintarSolicitud();
   leerHash();
 
-  // RG AI: agrega un seguro (con confirmación del visitante en el chat) y lleva al formulario.
+  // RG AI: cambia Mi solicitud (tras la confirmación del visitante en el chat) y lo guía por la página.
+  var suave = function () { return reduceMotion ? 'auto' : 'smooth'; };
+  var irFormulario = function () {
+    var caja = $('#formulario');
+    if (!caja) return;
+    caja.scrollIntoView({ behavior: suave(), block: 'start' });
+    var vacio = $$('#form-contacto input[required]:not([type="checkbox"])').filter(function (i) { return !i.value; })[0];
+    if (vacio) setTimeout(function () { vacio.focus({ preventScroll: true }); }, 500);
+  };
   window.RGSolicitud = {
     nombre: function (id) { return porId[id] ? porId[id].nombre : ''; },
+    lista: function () { return solicitud.slice(); },
     agregar: function (id, detalle) {
       if (!porId[id]) return false;
       alternar(id, true);
       var msg = $('#f-mensaje');
       if (msg && detalle && msg.value.indexOf(detalle) === -1) msg.value = (msg.value ? msg.value.trim() + '\n' : '') + porId[id].nombre + ': ' + detalle;
-      var caja = $('#formulario');
-      if (caja) {
-        caja.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
-        var vacio = $$('#form-contacto input[required]:not([type="checkbox"])').filter(function (i) { return !i.value; })[0];
-        if (vacio) setTimeout(function () { vacio.focus({ preventScroll: true }); }, 500);
-      }
       var bolsa = $('.bag');
       if (bolsa) { bolsa.classList.remove('bounce'); void bolsa.offsetWidth; bolsa.classList.add('bounce'); }
       return true;
+    },
+    quitar: function (id) { if (!porId[id]) return false; alternar(id, false); return true; },
+    ver: function (id) { if (porId[id]) { filtrar('todos'); abrirVista(id); } },
+    ir: function (destino) {
+      if (destino === 'formulario') irFormulario();
+      else if (destino === 'solicitud') abrirDialogo($('#solicitud'));
+      else if (destino === 'nosotros' || destino === 'preguntas') abrirDialogo($('#' + destino));
+      else if (destino === 'cuenta') location.href = 'cuenta/';
+      else if (destino === 'whatsapp') window.open(mensajeWA(nombres()), '_blank', 'noopener');
+      else if (destino === 'seguros' || destino === 'personas' || destino === 'empresas') {
+        filtrar(destino === 'seguros' ? 'todos' : destino);
+        var sec = $('#seguros');
+        if (sec) sec.scrollIntoView({ behavior: suave(), block: 'start' });
+      }
     }
   };
 
@@ -2337,7 +2354,7 @@ window.RG = (function () {
   var CLAVE = 'rgai-conversacion-v1';
   var MAX_TURNOS = 16;
   var WHATSAPP = 'https://wa.me/573165268039?text=' + encodeURIComponent('Hola, quiero recibir asesoría sobre seguros');
-  var BIENVENIDA = 'Hola, soy **RG AI**, el asistente virtual de RG Asesorías y Seguros. Puedo orientarte sobre tipos de seguros, qué hacer ante un siniestro o cómo contactar a un asesor. ¿En qué te ayudo?';
+  var BIENVENIDA = 'Hola, soy **RG AI**, el asistente virtual de RG Asesorías y Seguros. Cuéntame qué quieres proteger y te recomiendo el seguro indicado: puedo agregarlo o quitarlo de tu solicitud, compararte opciones, explicarte términos, guiarte ante un siniestro y llevarte a donde necesites en la página. ¿En qué te ayudo?';
 
   var historial = [];
   var ocupado = false;
@@ -2496,7 +2513,7 @@ window.RG = (function () {
       method: 'POST',
       headers: window.RG && RG.listo ? RG.headers() : { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ messages: historial.slice(-MAX_TURNOS) })
+      body: JSON.stringify({ messages: historial.slice(-MAX_TURNOS), solicitud: window.RGSolicitud ? RGSolicitud.lista() : [] })
     })
       .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
       .then(function (data) {
@@ -2505,7 +2522,7 @@ window.RG = (function () {
           historial.push({ role: 'assistant', content: data.reply });
           guardar();
           var burbuja = agregar('assistant', data.reply);
-          if (data.accion) proponer(burbuja, data.accion);
+          if (data.acciones) proponer(burbuja, data.acciones);
         } else {
           // La pregunta sin respuesta se retira del historial para no desalinear la conversación.
           historial.pop();
@@ -2528,34 +2545,61 @@ window.RG = (function () {
   };
 
   /* ---------- Propuesta "agregar a Mi solicitud" (el visitante confirma) ---------- */
-  var proponer = function (burbuja, accion) {
+  var DESTINOS = {
+    solicitud: 'Ver mi solicitud', formulario: 'Ir al formulario', seguros: 'Ver todos los seguros',
+    personas: 'Seguros para personas', empresas: 'Seguros para empresas', nosotros: 'Conocer al equipo',
+    preguntas: 'Preguntas frecuentes', cuenta: 'Ir a Mi cuenta', whatsapp: 'Escribir por WhatsApp'
+  };
+  var boton = function (texto, clase, alHacer) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn ' + clase;
+    b.textContent = texto;
+    b.addEventListener('click', alHacer);
+    return b;
+  };
+  var proponer = function (burbuja, acciones) {
     var S = window.RGSolicitud;
-    var nombre = S && S.nombre(accion.seguro);
-    if (!nombre) return;
+    if (!S || !Array.isArray(acciones)) return;
+    var cambios = acciones.filter(function (a) { return (a.tipo === 'agregar' || a.tipo === 'quitar') && S.nombre(a.valor); });
+    var guias = acciones.filter(function (a) { return (a.tipo === 'ver' && S.nombre(a.valor)) || (a.tipo === 'ir' && DESTINOS[a.valor]); });
+    if (!cambios.length && !guias.length) return;
     var fila = document.createElement('div');
     fila.className = 'rgai__accion';
-    var si = document.createElement('button');
-    si.type = 'button';
-    si.className = 'btn btn--yellow';
-    si.textContent = 'Sí, agregar ' + nombre;
-    var no = document.createElement('button');
-    no.type = 'button';
-    no.className = 'btn btn--line';
-    no.textContent = 'No, gracias';
-    fila.appendChild(si);
-    fila.appendChild(no);
+
+    // Cambios en Mi solicitud: siempre con confirmación ("Sí" / "No, gracias")
+    if (cambios.length) {
+      var etiqueta = cambios.length === 1
+        ? (cambios[0].tipo === 'agregar' ? 'Sí, agregar ' : 'Sí, quitar ') + S.nombre(cambios[0].valor)
+        : 'Sí, hacer los cambios';
+      var si = boton(etiqueta, 'btn--yellow', function () {
+        si.remove(); no.remove();
+        var hechos = [], agrego = false;
+        cambios.forEach(function (a) {
+          if (a.tipo === 'agregar' && S.agregar(a.valor, a.detalle)) { hechos.push('agregué el **' + S.nombre(a.valor) + '**'); agrego = true; }
+          if (a.tipo === 'quitar' && S.quitar(a.valor)) hechos.push('quité el **' + S.nombre(a.valor) + '**');
+        });
+        if (!hechos.length) return;
+        var n = S.lista().length;
+        agregar('assistant', 'Listo: ' + hechos.join(' y ') + '. ' + (n
+          ? 'Tienes ' + n + (n === 1 ? ' seguro' : ' seguros') + ' en tu solicitud. ' + (agrego ? 'Completa tus datos en el formulario y envíalo para que un asesor te cotice.' : '')
+          : 'Tu solicitud quedó vacía.'));
+        if (agrego) { cerrar(); S.ir('formulario'); } // cerrar primero: devuelve el foco y podría mover la página
+      });
+      var no = boton('No, gracias', 'btn--line', function () { si.remove(); no.remove(); input.focus(); });
+      fila.appendChild(si);
+      fila.appendChild(no);
+    }
+
+    // Botones de guía: llevan a una parte de la página
+    guias.forEach(function (a) {
+      fila.appendChild(boton(a.tipo === 'ver' ? 'Ver ' + S.nombre(a.valor) : DESTINOS[a.valor], 'btn--line', function () {
+        if (a.valor !== 'whatsapp') cerrar();
+        if (a.tipo === 'ver') S.ver(a.valor); else S.ir(a.valor);
+      }));
+    });
     burbuja.appendChild(fila);
     log.scrollTop = log.scrollHeight;
-    si.addEventListener('click', function () {
-      fila.hidden = true;
-      cerrar(); // primero: cerrar devuelve el foco y podría mover la página
-      if (!S.agregar(accion.seguro, accion.detalle)) return;
-      agregar('assistant', 'Listo, agregué el **' + nombre + '** a tu solicitud. Completa tus datos en el formulario y envíalo para que un asesor te cotice.');
-    });
-    no.addEventListener('click', function () {
-      fila.hidden = true;
-      input.focus();
-    });
   };
 
   // API mínima para otras partes del sitio (vista rápida: "Preguntar a RG AI").

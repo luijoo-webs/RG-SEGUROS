@@ -15,7 +15,7 @@
 // =============================================================================
 import Anthropic from "npm:@anthropic-ai/sdk@0.132.0";
 import { createClient } from "npm:@supabase/supabase-js@2.117.3";
-import { extraerAccion, INSTRUCCIONES } from "./instrucciones.ts";
+import { estadoSolicitud, extraerAcciones, IDS, INSTRUCCIONES } from "./instrucciones.ts";
 
 const WHATSAPP = "https://wa.me/573165268039";
 const NO_DISPONIBLE = `RG AI no está disponible en este momento. Escríbenos por WhatsApp (${WHATSAPP}) o llámanos al 316 526 8039.`;
@@ -59,11 +59,15 @@ export function validarMensajes(entrada: unknown): Mensaje[] | null {
   return salida;
 }
 
-/** Respuesta final: separa la propuesta "agregar a Mi solicitud", si la hay. */
-function respuesta(crudo: string): Record<string, unknown> {
-  const { texto, accion } = extraerAccion(crudo);
-  return { ok: true, reply: texto || "¿Quieres que lo agregue a tu solicitud?", ...(accion ? { accion } : {}) };
+/** Respuesta final: separa las acciones propuestas (botones en la página). */
+function respuesta(crudo: string, enSolicitud: string[]): Record<string, unknown> {
+  const { texto, acciones } = extraerAcciones(crudo, enSolicitud);
+  return { ok: true, reply: texto || "¿Te ayudo con esto?", ...(acciones.length ? { acciones } : {}) };
 }
+
+/** IDs del catálogo que el visitante tiene en Mi solicitud (lo demás se ignora). */
+const leerSolicitud = (v: unknown): string[] =>
+  Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && IDS.includes(x)))] : [];
 
 export async function manejar(req: Request): Promise<Response> {
   const origen = req.headers.get("origin");
@@ -83,9 +87,10 @@ export async function manejar(req: Request): Promise<Response> {
 
   const crudo = await req.text();
   if (crudo.length > 65536) return responder(413, { ok: false, message: "Mensaje demasiado largo." });
-  let datos: { messages?: unknown } = {};
+  let datos: { messages?: unknown; solicitud?: unknown } = {};
   try { datos = JSON.parse(crudo); } catch { /* se valida abajo */ }
   const mensajes = validarMensajes(datos?.messages);
+  const enSolicitud = leerSolicitud(datos?.solicitud);
   if (!mensajes) return responder(400, { ok: false, message: "No pude leer tu mensaje. Recarga la página e inténtalo de nuevo." });
 
   // Límites de uso (por IP y global por día) en la base de datos
@@ -101,7 +106,7 @@ export async function manejar(req: Request): Promise<Response> {
   if (cupo === "ip") return responder(429, { ok: false, message: `Has enviado muchas preguntas seguidas. Espera unos minutos o escríbenos por WhatsApp: ${WHATSAPP}` });
   if (cupo !== "ok") return responder(429, { ok: false, message: `RG AI alcanzó su límite de consultas por hoy. Escríbenos por WhatsApp (${WHATSAPP}) o llámanos al 316 526 8039.` });
 
-  if (geminiKey) return responder(...await conGemini(geminiKey, mensajes));
+  if (geminiKey) return responder(...await conGemini(geminiKey, mensajes, enSolicitud));
 
   try {
     const client = new Anthropic({ apiKey });
@@ -109,7 +114,7 @@ export async function manejar(req: Request): Promise<Response> {
       model: Deno.env.get("RG_AI_MODELO") || "claude-opus-5-5",
       max_tokens: 1500, // respuestas de chat cortas; límite de costo por consulta
       // Instrucciones fijas primero y en caché: abaratan las consultas repetidas
-      system: [{ type: "text", text: INSTRUCCIONES, cache_control: { type: "ephemeral" } }],
+      system: [{ type: "text", text: INSTRUCCIONES, cache_control: { type: "ephemeral" } }, { type: "text", text: estadoSolicitud(enSolicitud) }],
       messages: mensajes,
       output_config: { effort: "low" },
       // Si el modelo declina por sus filtros, la API reintenta en el modelo de respaldo recomendado
@@ -127,7 +132,7 @@ export async function manejar(req: Request): Promise<Response> {
     if (!texto) throw new Error(`Respuesta sin texto (stop_reason=${r.stop_reason})`);
     if (r.stop_reason === "max_tokens") texto += `\n\n(Respuesta resumida. Para más detalle, escríbenos por WhatsApp: ${WHATSAPP})`;
     console.log(`[rg-ai] ok modelo=${r.model} in=${r.usage?.input_tokens} out=${r.usage?.output_tokens} cache=${r.usage?.cache_read_input_tokens ?? 0}`);
-    return responder(200, respuesta(texto));
+    return responder(200, respuesta(texto, enSolicitud));
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError) console.error("[rg-ai] ANTHROPIC_API_KEY inválida");
     else if (e instanceof Anthropic.RateLimitError) console.error("[rg-ai] Límite de la API de Anthropic");
@@ -138,7 +143,7 @@ export async function manejar(req: Request): Promise<Response> {
 }
 
 /** Google Gemini (plan gratuito de AI Studio). Se usa cuando existe GEMINI_API_KEY. */
-async function conGemini(clave: string, mensajes: Mensaje[]): Promise<[number, Record<string, unknown>]> {
+async function conGemini(clave: string, mensajes: Mensaje[], enSolicitud: string[]): Promise<[number, Record<string, unknown>]> {
   // El plan gratuito a veces responde "alta demanda" (503) o cupo agotado (429): se prueba el siguiente modelo
   const modelos = (Deno.env.get("GEMINI_MODELO") || "gemini-flash-lite-latest,gemini-flash-latest,gemini-2.5-flash").split(",").map((m) => m.trim()).filter(Boolean);
   let modelo = modelos[0], cupoAgotado = false;
@@ -151,7 +156,7 @@ async function conGemini(clave: string, mensajes: Mensaje[]): Promise<[number, R
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": clave },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: INSTRUCCIONES }] },
+            systemInstruction: { parts: [{ text: INSTRUCCIONES + estadoSolicitud(enSolicitud) }] },
             contents: mensajes.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
             generationConfig: { maxOutputTokens: 900, temperature: 0.4 },
           }),
@@ -180,7 +185,7 @@ async function conGemini(clave: string, mensajes: Mensaje[]): Promise<[number, R
     if (!texto) throw new Error(`Respuesta sin texto (finishReason=${c?.finishReason})`);
     if (c?.finishReason === "MAX_TOKENS") texto += `\n\n(Respuesta resumida. Para más detalle, escríbenos por WhatsApp: ${WHATSAPP})`;
     console.log(`[rg-ai] ok gemini modelo=${modelo} in=${r.usageMetadata?.promptTokenCount} out=${r.usageMetadata?.candidatesTokenCount}`);
-    return [200, respuesta(texto)];
+    return [200, respuesta(texto, enSolicitud)];
   } catch (e) {
     console.error("[rg-ai] Error Gemini:", (e as Error).message);
     return [502, { ok: false, message: NO_DISPONIBLE }];
