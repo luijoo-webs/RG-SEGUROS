@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /admin/
+Disallow: /cuenta/
+Disallow: /caso/
+
+Sitemap: https://rgasesoriasyseguros.com/sitemap.xml
