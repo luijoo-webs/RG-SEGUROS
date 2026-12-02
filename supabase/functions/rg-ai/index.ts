@@ -15,7 +15,7 @@
 // =============================================================================
 import Anthropic from "npm:@anthropic-ai/sdk@0.132.0";
 import { createClient } from "npm:@supabase/supabase-js@2.117.3";
-import { INSTRUCCIONES } from "./instrucciones.ts";
+import { extraerAccion, INSTRUCCIONES } from "./instrucciones.ts";
 
 const WHATSAPP = "https://wa.me/573165268039";
 const NO_DISPONIBLE = `RG AI no está disponible en este momento. Escríbenos por WhatsApp (${WHATSAPP}) o llámanos al 316 526 8039.`;
@@ -57,6 +57,12 @@ export function validarMensajes(entrada: unknown): Mensaje[] | null {
   }
   if (salida[salida.length - 1].role !== "user" || total > 16000) return null;
   return salida;
+}
+
+/** Respuesta final: separa la propuesta "agregar a Mi solicitud", si la hay. */
+function respuesta(crudo: string): Record<string, unknown> {
+  const { texto, accion } = extraerAccion(crudo);
+  return { ok: true, reply: texto || "¿Quieres que lo agregue a tu solicitud?", ...(accion ? { accion } : {}) };
 }
 
 export async function manejar(req: Request): Promise<Response> {
@@ -121,7 +127,7 @@ export async function manejar(req: Request): Promise<Response> {
     if (!texto) throw new Error(`Respuesta sin texto (stop_reason=${r.stop_reason})`);
     if (r.stop_reason === "max_tokens") texto += `\n\n(Respuesta resumida. Para más detalle, escríbenos por WhatsApp: ${WHATSAPP})`;
     console.log(`[rg-ai] ok modelo=${r.model} in=${r.usage?.input_tokens} out=${r.usage?.output_tokens} cache=${r.usage?.cache_read_input_tokens ?? 0}`);
-    return responder(200, { ok: true, reply: texto });
+    return responder(200, respuesta(texto));
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError) console.error("[rg-ai] ANTHROPIC_API_KEY inválida");
     else if (e instanceof Anthropic.RateLimitError) console.error("[rg-ai] Límite de la API de Anthropic");
@@ -174,7 +180,7 @@ async function conGemini(clave: string, mensajes: Mensaje[]): Promise<[number, R
     if (!texto) throw new Error(`Respuesta sin texto (finishReason=${c?.finishReason})`);
     if (c?.finishReason === "MAX_TOKENS") texto += `\n\n(Respuesta resumida. Para más detalle, escríbenos por WhatsApp: ${WHATSAPP})`;
     console.log(`[rg-ai] ok gemini modelo=${modelo} in=${r.usageMetadata?.promptTokenCount} out=${r.usageMetadata?.candidatesTokenCount}`);
-    return [200, { ok: true, reply: texto }];
+    return [200, respuesta(texto)];
   } catch (e) {
     console.error("[rg-ai] Error Gemini:", (e as Error).message);
     return [502, { ok: false, message: NO_DISPONIBLE }];
