@@ -649,6 +649,13 @@ dialog::backdrop { background: rgb(10 18 51 / 55%); backdrop-filter: blur(3px); 
 /* Punto que vuela a "Mi solicitud" y rebote de la bolsa */
 .fly { position: fixed; z-index: 500; width: 18px; height: 18px; border-radius: 50%; pointer-events: none; background: var(--yellow); box-shadow: 0 0 0 5px rgb(247 220 41 / 35%), 0 8px 20px rgb(10 18 51 / 35%); }
 .bag.bounce { animation: rebote .6s var(--spring); }
+/* RG AI lleva (o saca) un seguro de Mi solicitud */
+.fly-card { position: fixed; z-index: 500; display: flex; align-items: center; gap: 10px; padding: 8px 16px 8px 8px; background: #fff; color: var(--ink); border-radius: 16px; box-shadow: 0 18px 44px rgb(10 18 51 / 32%), 0 0 0 3px var(--yellow); font: 700 .86rem/1.2 var(--ui); white-space: nowrap; pointer-events: none; will-change: transform, opacity; }
+.fly-card .tile { flex: none; width: 42px; height: 42px; border-radius: 11px; }
+.fly-card .product__art { width: 62%; }
+.fly-card__ai { position: absolute; top: -11px; right: -10px; padding: 4px 7px; border-radius: 999px; background: var(--night); color: var(--yellow); font: 800 .6rem/1 var(--ui); letter-spacing: .08em; }
+.fly--chispa { width: 10px; height: 10px; }
+.fly-num { position: fixed; z-index: 501; padding: 4px 9px; border-radius: 999px; background: var(--yellow); color: var(--night); font: 800 .95rem/1 var(--ui); pointer-events: none; box-shadow: 0 6px 16px rgb(10 18 51 / 25%); }
 @keyframes rebote { 30% { transform: scale(1.35) rotate(-10deg); } 60% { transform: scale(.92) rotate(6deg); } }
 .bag__count { animation: aparece .4s var(--spring); }
 @keyframes aparece { from { transform: scale(0); } }
@@ -2232,6 +2239,72 @@ window.RG = (function () {
     var vacio = $$('#form-contacto input[required]:not([type="checkbox"])').filter(function (i) { return !i.value; })[0];
     if (vacio) setTimeout(function () { vacio.focus({ preventScroll: true }); }, 500);
   };
+  // Tarjeta del seguro que vuela del chat a la bolsa (entra) o sale de la bolsa y cae (sale).
+  var golpe = function (bolsa, texto) {
+    bolsa.classList.remove('bounce'); void bolsa.offsetWidth; bolsa.classList.add('bounce');
+    var z = bolsa.getBoundingClientRect();
+    var n = document.body.appendChild(document.createElement('span'));
+    n.className = 'fly-num';
+    n.textContent = texto;
+    n.style.left = (z.left + z.width / 2 - 14) + 'px';
+    n.style.top = (z.bottom + 4) + 'px';
+    n.animate([{ transform: 'translateY(0) scale(.5)', opacity: 0 }, { transform: 'translateY(6px) scale(1.15)', opacity: 1, offset: .3 }, { transform: 'translateY(26px) scale(1)', opacity: 0 }], { duration: 1100, easing: 'ease-out' }).onfinish = function () { n.remove(); };
+    setTimeout(function () { n.remove(); }, 1400);
+  };
+  var vuelo = function (id, desde, sale) {
+    var s = porId[id], bolsa = $('.bag');
+    if (!s || !bolsa || reduceMotion || !document.body.animate) return Promise.resolve();
+    return new Promise(function (listo) {
+      var z = bolsa.getBoundingClientRect();
+      var bx = z.left + z.width / 2, by = z.top + z.height / 2;
+      var ax = sale || !desde ? bx : desde.left + desde.width / 2;
+      var ay = sale || !desde ? by : desde.top + desde.height / 2;
+      var carta = document.body.appendChild(document.createElement('div'));
+      carta.className = 'fly-card';
+      carta.appendChild(mosaico(s));
+      carta.appendChild(document.createElement('span')).textContent = s.nombre;
+      carta.appendChild(document.createElement('span')).className = 'fly-card__ai';
+      carta.lastChild.textContent = 'RG AI';
+      var w = carta.offsetWidth, h = carta.offsetHeight;
+      carta.style.left = Math.max(8, Math.min(innerWidth - w - 8, ax - w / 2)) + 'px';
+      carta.style.top = (ay - h / 2) + 'px';
+      var dx = bx - (parseFloat(carta.style.left) + w / 2), dy = by - ay;
+      var hecho = false;
+      var fin = function () { if (hecho) return; hecho = true; carta.remove(); listo(); };
+      if (!sale) {
+        for (var i = 1; i <= 6; i++) (function (k) {
+          var c = document.body.appendChild(document.createElement('span'));
+          c.className = 'fly fly--chispa';
+          c.style.left = (ax - 5) + 'px';
+          c.style.top = (ay - 5) + 'px';
+          c.animate([
+            { transform: 'translate(0,-12px) scale(0)', opacity: 0 },
+            { transform: 'translate(' + dx * .5 + 'px,' + (dy * .5 - 140) + 'px) scale(1)', opacity: .9, offset: .55 },
+            { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.2)', opacity: 0 }
+          ], { duration: 950, delay: 380 + k * 55, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'backwards' }).onfinish = function () { c.remove(); };
+          setTimeout(function () { c.remove(); }, 2000);
+        })(i);
+        carta.animate([
+          { transform: 'translate(0,0) scale(.3) rotate(-8deg)', opacity: 0 },
+          { transform: 'translate(0,-18px) scale(1.1) rotate(3deg)', opacity: 1, offset: .2 },
+          { transform: 'translate(0,-12px) scale(1) rotate(0deg)', opacity: 1, offset: .32 },
+          { transform: 'translate(' + dx * .5 + 'px,' + (dy * .5 - 140) + 'px) scale(1.05) rotate(-6deg)', opacity: 1, offset: .7 },
+          { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.1) rotate(12deg)', opacity: .3 }
+        ], { duration: 1400, easing: 'cubic-bezier(.45,0,.25,1)' }).onfinish = function () { golpe(bolsa, '+1'); fin(); };
+      } else {
+        golpe(bolsa, '−1');
+        bolsa.animate([{ transform: 'rotate(0)' }, { transform: 'rotate(-16deg)' }, { transform: 'rotate(13deg)' }, { transform: 'rotate(-8deg)' }, { transform: 'rotate(0)' }], { duration: 500 });
+        carta.animate([
+          { transform: 'translate(0,0) scale(.1)', opacity: 0 },
+          { transform: 'translate(-50px,56px) scale(1.05) rotate(-6deg)', opacity: 1, offset: .28 },
+          { transform: 'translate(-64px,72px) scale(1) rotate(-3deg)', opacity: 1, offset: .5 },
+          { transform: 'translate(-110px,' + Math.round(innerHeight * .65) + 'px) scale(.7) rotate(-38deg)', opacity: 0 }
+        ], { duration: 1400, easing: 'cubic-bezier(.55,0,.8,.4)' }).onfinish = fin;
+      }
+      setTimeout(fin, 2200); // respaldo si el navegador pausa las animaciones
+    });
+  };
+
   window.RGSolicitud = {
     nombre: function (id) { return porId[id] ? porId[id].nombre : ''; },
     lista: function () { return solicitud.slice(); },
@@ -2240,10 +2313,9 @@ window.RG = (function () {
       alternar(id, true);
       var msg = $('#f-mensaje');
       if (msg && detalle && msg.value.indexOf(detalle) === -1) msg.value = (msg.value ? msg.value.trim() + '\n' : '') + porId[id].nombre + ': ' + detalle;
-      var bolsa = $('.bag');
-      if (bolsa) { bolsa.classList.remove('bounce'); void bolsa.offsetWidth; bolsa.classList.add('bounce'); }
       return true;
     },
+    animar: function (id, desde, sale) { return vuelo(id, desde, sale); },
     quitar: function (id) { if (!porId[id]) return false; alternar(id, false); return true; },
     ver: function (id) { if (porId[id]) { filtrar('todos'); abrirVista(id); } },
     ir: function (destino) {
@@ -2573,18 +2645,33 @@ window.RG = (function () {
         ? (cambios[0].tipo === 'agregar' ? 'Sí, agregar ' : 'Sí, quitar ') + S.nombre(cambios[0].valor)
         : 'Sí, hacer los cambios';
       var si = boton(etiqueta, 'btn--yellow', function () {
+        var desde = si.getBoundingClientRect();
         si.remove(); no.remove();
+        // En el celular el chat tapa la bolsa: se cierra antes para que se vea la animación
+        var movil = window.matchMedia('(max-width: 560px)').matches;
+        if (movil) cerrar();
         var hechos = [], agrego = false;
-        cambios.forEach(function (a) {
-          if (a.tipo === 'agregar' && S.agregar(a.valor, a.detalle)) { hechos.push('agregué el **' + S.nombre(a.valor) + '**'); agrego = true; }
-          if (a.tipo === 'quitar' && S.quitar(a.valor)) hechos.push('quité el **' + S.nombre(a.valor) + '**');
+        // Uno por uno: quitar → la tarjeta sale de la bolsa; agregar → la tarjeta vuela a la bolsa
+        cambios.reduce(function (cola, a) {
+          return cola.then(function () {
+            if (a.tipo === 'quitar') {
+              if (!S.quitar(a.valor)) return;
+              hechos.push('quité el **' + S.nombre(a.valor) + '**');
+              return S.animar(a.valor, desde, true);
+            }
+            if (S.lista().indexOf(a.valor) > -1) return;
+            return S.animar(a.valor, desde, false).then(function () {
+              if (S.agregar(a.valor, a.detalle)) { hechos.push('agregué el **' + S.nombre(a.valor) + '**'); agrego = true; }
+            });
+          });
+        }, Promise.resolve()).then(function () {
+          if (!hechos.length) return;
+          var n = S.lista().length;
+          agregar('assistant', 'Listo: ' + hechos.join(' y ') + '. ' + (n
+            ? 'Tienes ' + n + (n === 1 ? ' seguro' : ' seguros') + ' en tu solicitud. ' + (agrego ? 'Completa tus datos en el formulario y envíalo para que un asesor te cotice.' : '')
+            : 'Tu solicitud quedó vacía.'));
+          if (agrego) setTimeout(function () { if (!movil) cerrar(); S.ir('formulario'); }, 450); // cerrar primero: devuelve el foco
         });
-        if (!hechos.length) return;
-        var n = S.lista().length;
-        agregar('assistant', 'Listo: ' + hechos.join(' y ') + '. ' + (n
-          ? 'Tienes ' + n + (n === 1 ? ' seguro' : ' seguros') + ' en tu solicitud. ' + (agrego ? 'Completa tus datos en el formulario y envíalo para que un asesor te cotice.' : '')
-          : 'Tu solicitud quedó vacía.'));
-        if (agrego) { cerrar(); S.ir('formulario'); } // cerrar primero: devuelve el foco y podría mover la página
       });
       var no = boton('No, gracias', 'btn--line', function () { si.remove(); no.remove(); input.focus(); });
       fila.appendChild(si);
