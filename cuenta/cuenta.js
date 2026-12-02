@@ -7,10 +7,22 @@
   var ESTADOS = { nueva: 'Recibida', en_gestion: 'En gestión', cotizada: 'Cotizada', ganada: 'Cerrada', perdida: 'Cerrada' };
   var WA = 'https://wa.me/573165268039?text=';
   var POLIZAS = /^https:\/\//.test(C.portalPolizas || '') ? C.portalPolizas : null;
+  var ico = window.RGIcon || function () { return null; };
+  var saludo = window.RGSaludo || function () { return 'Hola'; };
   function botonPolizas(clase) {
     return POLIZAS ? el('a', { class: clase, href: POLIZAS, target: '_blank', rel: 'noopener' },
-      el('span', { class: 'polizas__txt' }, el('b', { text: 'Mis pólizas vigentes' }), el('span', { text: 'Consulta tus pólizas, vencimientos y documentos en Soft Seguros' })),
-      el('span', { class: 'polizas__ir', 'aria-hidden': 'true', text: '↗' })) : null;
+      el('span', { class: 'polizas__txt' }, ico('escudo'), el('span', {}, el('b', { text: 'Mis pólizas vigentes' }), el('span', { text: 'Consulta tus pólizas, vencimientos y documentos en Soft Seguros' }))),
+      el('span', { class: 'polizas__ir', 'aria-hidden': 'true' }, ico('externo'))) : null;
+  }
+  // Horario de atención: lunes a viernes, 8:00 a. m. a 5:30 p. m. (hora de Colombia)
+  function horario() {
+    var p = new Intl.DateTimeFormat('en-US', { weekday: 'short', hour: 'numeric', minute: 'numeric', hour12: false, timeZone: 'America/Bogota' }).formatToParts(new Date());
+    var v = {}; p.forEach(function (x) { v[x.type] = x.value; });
+    var min = Number(v.hour) % 24 * 60 + Number(v.minute);
+    var abierto = ['Sat', 'Sun'].indexOf(v.weekday) < 0 && min >= 480 && min < 1050;
+    return el('div', { class: 'horario' + (abierto ? ' is-abierto' : '') }, ico('reloj'),
+      el('div', {}, el('b', { text: abierto ? 'Estamos atendiendo ahora' : 'Fuera del horario de atención' }),
+        el('span', { class: 'muted', text: 'Lunes a viernes, 8:00 a. m. – 5:30 p. m.' + (abierto ? '' : ' Déjanos tu mensaje y te respondemos en horario hábil.') })));
   }
   var aqui = location.href.split('#')[0];
 
@@ -33,7 +45,17 @@
   function fecha(iso) { return iso ? new Date(iso).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'America/Bogota' }) : ''; }
   function aviso(tipo, texto) { return el('p', { class: 'alert alert--' + tipo, role: tipo === 'error' ? 'alert' : 'status', text: texto }); }
   function campo(id, etiqueta, attrs) {
-    return el('div', {}, el('label', { class: 'label', for: id, text: etiqueta }), el('input', Object.assign({ class: 'input', id: id }, attrs)));
+    var input = el('input', Object.assign({ class: 'input', id: id }, attrs));
+    if (attrs && attrs.type === 'password') {
+      var ver = el('button', { class: 'pw__ver', type: 'button', 'aria-controls': id, 'aria-pressed': 'false', text: 'Mostrar', onclick: function () {
+        var oculto = input.type === 'password';
+        input.type = oculto ? 'text' : 'password';
+        ver.textContent = oculto ? 'Ocultar' : 'Mostrar';
+        ver.setAttribute('aria-pressed', String(oculto));
+      } });
+      return el('div', {}, el('label', { class: 'label', for: id, text: etiqueta }), el('div', { class: 'pw' }, input, ver));
+    }
+    return el('div', {}, el('label', { class: 'label', for: id, text: etiqueta }), input);
   }
   function valor(id) { return document.getElementById(id).value.trim(); }
 
@@ -104,9 +126,9 @@
         el('p', { class: 'acceso__eyebrow', text: 'RG Asesorías y Seguros' }),
         el('h2', { class: 'acceso__titulo', text: 'Tus seguros, en un solo lugar.' }),
         el('ul', { class: 'acceso__lista' },
-          el('li', { text: 'Sigue el estado de cada solicitud' }),
-          el('li', { text: 'Conversa directo con tu asesor' }),
-          el('li', { text: 'Reporta un siniestro en minutos' })),
+          el('li', {}, ico('tendencia'), 'Sigue el estado de cada solicitud'),
+          el('li', {}, ico('chat'), 'Conversa directo con tu asesor'),
+          el('li', {}, ico('alerta'), 'Reporta un siniestro en minutos')),
         botonPolizas('polizas polizas--lado')),
       el('div', { class: 'acceso__form' },
         el('h1', { class: 'h1', text: pestana === 'crear' ? 'Crea tu cuenta' : 'Ingresa a tu cuenta' }),
@@ -148,25 +170,55 @@
       var d = r.data, p = d.perfil || {};
       var primerNombre = (p.nombre || '').split(' ')[0];
 
+      var accion = function (href, icono, titulo, sub, extra, nueva) {
+        return el('a', Object.assign({ class: 'cuenta-accion' + (extra ? ' ' + extra : ''), href: href }, nueva ? { target: '_blank', rel: 'noopener' } : {}),
+          ico(icono), el('span', {}, el('b', { text: titulo }), el('span', { text: sub })), ico('flecha'));
+      };
       var acciones = el('div', { class: 'cuenta-acciones' },
-        p.rol === 'admin' || p.rol === 'asesor' ? el('a', { class: 'cuenta-accion', href: '../admin/' }, el('b', { text: 'Ir al panel del equipo' }), el('span', { text: 'Gestiona solicitudes y clientes' })) : null,
-        el('a', { class: 'cuenta-accion', href: '../#contacto' }, el('b', { text: 'Solicitar una cotización' }), el('span', { text: 'Elige tus seguros y envía tu solicitud' })),
-        el('a', { class: 'cuenta-accion', href: WA + encodeURIComponent('Hola, soy ' + (p.nombre || '') + ' y necesito reportar un siniestro'), target: '_blank', rel: 'noopener' }, el('b', { text: 'Reportar un siniestro' }), el('span', { text: 'Te acompañamos en la reclamación' })),
-        el('a', { class: 'cuenta-accion', href: 'tel:+573165268039' }, el('b', { text: 'Hablar con un asesor' }), el('span', { text: '316 526 8039 · 316 249 2831' })));
+        p.rol === 'admin' || p.rol === 'asesor' ? accion('../admin/', 'supervisar', 'Ir al panel del equipo', 'Gestiona solicitudes y clientes', 'cuenta-accion--equipo') : null,
+        accion('../#contacto', 'doc', 'Solicitar una cotización', 'Elige tus seguros y envía tu solicitud'),
+        accion(WA + encodeURIComponent('Hola, soy ' + (p.nombre || '') + ' y necesito reportar un siniestro'), 'alerta', 'Reportar un siniestro', 'Te acompañamos en toda la reclamación', 'cuenta-accion--alerta', true),
+        accion(WA + encodeURIComponent('Hola, soy ' + (p.nombre || '') + ' y tengo una pregunta'), 'chat', 'Escribir por WhatsApp', 'Respuesta rápida de nuestro equipo', '', true),
+        accion('tel:+573165268039', 'telefono', 'Llamar a un asesor', '316 526 8039 · 316 249 2831'));
 
-      var lista = el('div', { class: 'cuenta-lista' });
-      if (!d.confirmado) lista.appendChild(aviso('info', 'Confirma tu correo para ver tus solicitudes: revisa el mensaje que te enviamos.'));
-      else if (!d.solicitudes.length) lista.appendChild(el('div', { class: 'empty' }, 'Aún no tienes solicitudes con este correo. ', el('a', { href: '../#contacto', text: 'Solicita una cotización' }), '.'));
-      d.solicitudes.forEach(function (s) {
-        lista.appendChild(el('article', { class: 'sol-card' },
-          el('div', { class: 'sol-card__top' }, el('b', { text: s.codigo }), el('span', { class: 'pill pill--' + s.estado, text: ESTADOS[s.estado] || s.estado })),
+      var sols = d.solicitudes || [];
+      var esAbierta = function (s) { return ['nueva', 'en_gestion', 'cotizada'].indexOf(s.estado) >= 0; };
+      var enCurso = sols.filter(esAbierta), historial = sols.filter(function (s) { return !esAbierta(s); });
+      var tarjeta = function (s) {
+        var asesor = s.asesor || '';
+        return el('article', { class: 'sol-card' + (s.estado === 'cotizada' ? ' sol-card--nueva' : '') },
+          el('div', { class: 'sol-card__top' }, el('span', { class: 'sol-card__codigo', text: s.codigo }), el('span', { class: 'pill pill--' + s.estado, text: ESTADOS[s.estado] || s.estado })),
           el('h3', { class: 'sol-card__titulo', text: s.seguros.join(', ') || 'Asesoría general' }),
-          el('p', { class: 'muted', style: 'margin:0', text: 'Enviada el ' + fecha(s.creada) }),
+          el('p', { class: 'muted', style: 'font-size:.86rem', text: 'Enviada el ' + fecha(s.creada) + (s.estado === 'cotizada' ? ' · Tu cotización está lista: revisa la conversación' : '') }),
           progreso(s.estado),
-          el('p', { class: 'sol-card__meta' }, s.asesor ? 'Asesor: ' + s.asesor : 'Pronto te asignaremos un asesor',
-            s.respuestas ? el('span', { class: 'sol-card__badge', text: s.respuestas + (s.respuestas === 1 ? ' respuesta' : ' respuestas') }) : null),
-          el('a', { class: 'btn btn--sm', href: '../caso/#' + s.token, text: 'Ver conversación' })));
-      });
+          el('div', { class: 'sol-card__pie' },
+            el('div', { class: 'sol-card__asesor' },
+              el('i', { 'aria-hidden': 'true', text: asesor ? asesor.charAt(0).toUpperCase() : '·' }),
+              el('span', {}, el('small', { text: 'Tu asesor' }), asesor || 'Te asignaremos uno muy pronto'),
+              s.respuestas ? el('span', { class: 'sol-card__badge' }, ico('chat'), s.respuestas + (s.respuestas === 1 ? ' respuesta' : ' respuestas')) : null),
+            el('div', { class: 'sol-card__botones' },
+              el('a', { class: 'btn btn--line btn--sm', href: WA + encodeURIComponent('Hola, escribo por mi solicitud ' + s.codigo + '.'), target: '_blank', rel: 'noopener', 'aria-label': 'WhatsApp sobre ' + s.codigo }, ico('chat'), 'WhatsApp'),
+              el('a', { class: 'btn btn--sm', href: '../caso/#' + s.token }, 'Ver conversación', ico('flecha')))));
+      };
+      var lista = el('div', { class: 'cuenta-lista' });
+      var filtro = enCurso.length || !historial.length ? 'curso' : 'historial';
+      var pintarLista = function () {
+        while (lista.firstChild) lista.removeChild(lista.firstChild);
+        if (!d.confirmado) { lista.appendChild(aviso('info', 'Confirma tu correo para ver tus solicitudes: revisa el mensaje que te enviamos.')); return; }
+        if (!sols.length) { lista.appendChild(el('div', { class: 'empty' }, 'Aún no tienes solicitudes con este correo. ', el('a', { href: '../#contacto', text: 'Solicita una cotización' }), '.')); return; }
+        var ver = filtro === 'curso' ? enCurso : historial;
+        if (!ver.length) lista.appendChild(el('div', { class: 'empty', text: filtro === 'curso' ? 'No tienes solicitudes en curso.' : 'Aún no tienes solicitudes cerradas.' }));
+        ver.forEach(function (s) { lista.appendChild(tarjeta(s)); });
+      };
+      var pestanas = d.confirmado && sols.length ? el('div', { class: 'seg', role: 'tablist', 'aria-label': 'Filtrar solicitudes' }, [['curso', 'En curso', enCurso.length], ['historial', 'Historial', historial.length]].map(function (t) {
+        return el('button', { type: 'button', role: 'tab', 'aria-selected': String(filtro === t[0]), onclick: function () {
+          filtro = t[0];
+          Array.prototype.forEach.call(this.parentNode.children, function (b) { b.setAttribute('aria-selected', 'false'); });
+          this.setAttribute('aria-selected', 'true');
+          pintarLista();
+        } }, t[1], el('span', { class: 'badge', text: String(t[2]) }));
+      })) : null;
+      pintarLista();
 
       var datosErr = el('p', { class: 'alert', role: 'status', hidden: true });
       var datos = el('form', { class: 'caso__form', onsubmit: function (e) {
@@ -187,8 +239,6 @@
           el('button', { class: 'btn btn--line btn--sm', type: 'button', text: 'Cambiar contraseña', onclick: nuevaClave }),
           el('button', { class: 'btn btn--line btn--sm', type: 'button', text: 'Cerrar sesión', onclick: function () { sb.auth.signOut().then(function () { acceso('ingresar'); }); } })));
 
-      var sols = d.solicitudes || [];
-      var enCurso = sols.filter(function (s) { return ['nueva', 'en_gestion', 'cotizada'].indexOf(s.estado) >= 0; }).length;
       var resp = sols.reduce(function (a, s) { return a + (s.respuestas || 0); }, 0);
       var nombre = p.nombre || p.email || '';
       pintar(
@@ -196,22 +246,24 @@
           el('div', { class: 'cuenta-hero__yo' },
             el('span', { class: 'cuenta-hero__avatar', 'aria-hidden': 'true', text: (nombre.charAt(0) || 'R').toUpperCase() }),
             el('div', {},
-              el('p', { class: 'cuenta-hero__eyebrow', text: 'Mi cuenta' }),
-              el('h1', { class: 'cuenta-hero__nombre', text: 'Hola' + (primerNombre ? ', ' + primerNombre : '') }),
+              el('p', { class: 'cuenta-hero__eyebrow', text: 'Mi cuenta · RG Asesorías y Seguros' }),
+              el('h1', { class: 'cuenta-hero__nombre', text: saludo() + (primerNombre ? ', ' + primerNombre : '') }),
               el('p', { class: 'cuenta-hero__mail', text: p.email || '' }))),
           el('div', { class: 'cuenta-hero__nums' },
             el('div', {}, el('b', { text: String(sols.length) }), el('span', { text: 'Solicitudes' })),
-            el('div', {}, el('b', { text: String(enCurso) }), el('span', { text: 'En curso' })),
+            el('div', {}, el('b', { text: String(enCurso.length) }), el('span', { text: 'En curso' })),
             el('div', {}, el('b', { text: String(resp) }), el('span', { text: 'Respuestas' })))),
         mensaje ? aviso('ok', mensaje) : null,
         botonPolizas('polizas'),
         el('div', { class: 'cuenta-grid' },
           el('section', { class: 'caso__card', 'aria-labelledby': 'mis-sol' },
-            el('div', { class: 'cuenta-sec' }, el('h2', { id: 'mis-sol', text: 'Mis solicitudes' }), el('a', { class: 'btn btn--sm', href: '../#contacto', text: 'Nueva solicitud' })),
+            el('div', { class: 'cuenta-sec' }, el('h2', { id: 'mis-sol' }, ico('solicitudes'), 'Mis solicitudes'),
+              el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, pestanas,
+                el('a', { class: 'btn btn--yellow btn--sm', href: '../#contacto' }, ico('mas'), 'Nueva'))),
             lista),
           el('div', { class: 'cuenta-col' },
-            el('section', { class: 'caso__card' }, el('div', { class: 'cuenta-sec' }, el('h2', { text: '¿Qué necesitas?' })), acciones),
-            el('section', { class: 'caso__card', 'aria-labelledby': 'mis-datos' }, el('div', { class: 'cuenta-sec' }, el('h2', { id: 'mis-datos', text: 'Mis datos' })), datos))));
+            el('section', { class: 'caso__card' }, el('div', { class: 'cuenta-sec' }, el('h2', {}, ico('rayo'), '¿Qué necesitas?')), acciones, horario()),
+            el('section', { class: 'caso__card', 'aria-labelledby': 'mis-datos' }, el('div', { class: 'cuenta-sec' }, el('h2', { id: 'mis-datos' }, ico('usuario'), 'Mis datos')), datos))));
     }).catch(function () { pintar(aviso('error', 'No pudimos cargar tu cuenta. Vuelve a ingresar.')); setTimeout(function () { acceso('ingresar'); }, 1500); });
   }
 
