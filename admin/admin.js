@@ -12,8 +12,12 @@
   var TIPOS = {
     solicitud_creada: 'Nueva solicitud', mensaje_cliente: 'Mensaje del cliente', mensaje_asesor: 'Respuesta al cliente',
     nota_interna: 'Nota interna', estado: 'Cambio de estado', asignacion: 'Asignación', contacto: 'Contacto', atendida: 'Atendida',
-    equipo: 'Equipo', eliminada: 'Eliminada', reclamada: 'Caso reclamado', soltada: 'Devuelta a la bandeja', cerrada: 'Caso cerrado'
+    equipo: 'Equipo', eliminada: 'Eliminada', reclamada: 'Caso reclamado', soltada: 'Devuelta a la bandeja', cerrada: 'Caso cerrado',
+    venta_manual: 'Venta registrada', gasto: 'Gasto', gasto_eliminado: 'Gasto eliminado'
   };
+  var SEGUROS = ['Seguro de Movilidad', 'Seguro de Hogar', 'Seguro de Salud', 'Seguro de Vida', 'Seguro Educativo', 'Seguro de Accidentes Personales',
+    'Seguro Empresarial Multirriesgo', 'Seguro de Responsabilidad Civil', 'Seguro de Cumplimiento', 'Seguro de Transporte', 'Vida Grupo', 'ARL', 'Otro'];
+  var CATEGORIAS = ['Arriendo', 'Nómina', 'Servicios', 'Publicidad', 'Transporte', 'Papelería', 'Impuestos', 'Tecnología', 'Otros'];
 
   // ---------- Utilidades DOM (texto seguro) ----------
   function el(tag, attrs) {
@@ -111,7 +115,14 @@
     FALTA_ASEGURADORA: 'Indica la aseguradora que emite la póliza.',
     FALTA_MOTIVO: 'Elige el motivo por el que no hubo venta.',
     NO_AUTORIZADO: 'Tu usuario no tiene permiso para esta acción.',
-    NO_EXISTE: 'La solicitud ya no existe.'
+    NO_EXISTE: 'Ese registro ya no existe.',
+    FALTA_NOMBRE: 'Escribe el nombre del cliente.',
+    FALTA_SEGURO: 'Elige el seguro vendido.',
+    CORREO_INVALIDO: 'El correo no es válido (puedes dejarlo vacío).',
+    FECHA_INVALIDA: 'Revisa la fecha.',
+    FALTA_CONCEPTO: 'Escribe el concepto del gasto.',
+    VALOR_INVALIDO: 'Escribe el valor en pesos (mayor que cero).',
+    ASESOR_INVALIDO: 'Elige un asesor del equipo.'
   };
   function mensajeError(e) {
     var m = (e && e.message) || '';
@@ -162,13 +173,13 @@
           el('button', { class: yo && yo.rol === 'cliente' ? 'btn btn--line' : 'btn', type: 'button', text: 'Cerrar sesión', onclick: salir }))));
         return;
       }
-      return rpc('panel_equipo').then(function (e) { equipo = e; armarShell(); contarCola(); ir(yo.rol === 'admin' ? 'resumen' : 'solicitudes'); escucharCambios(); });
+      return rpc('panel_equipo').then(function (e) { equipo = e; armarShell(); contarCola(); cargarNotifs(); ir(yo.rol === 'admin' ? 'resumen' : 'solicitudes'); escucharCambios(); });
     }).catch(function (e) { falla(e); pantallaLogin('No se pudo validar tu sesión. Ingresa de nuevo.'); });
   }
   function salir() { sb.auth.signOut().then(function () { pantallaLogin(); }); }
 
   // ---------- Estructura del panel ----------
-  var badge, live, avisos;
+  var badge, live, avisos, campana, notifs = { sin_leer: 0, items: [] };
   function armarShell() {
     var side = el('aside', { class: 'adm__side', 'aria-label': 'Menú del panel' });
     side.appendChild(el('a', { class: 'adm__brand', href: '../' }, el('img', { src: '../assets/logo-rg.png', alt: '' }),
@@ -197,6 +208,8 @@
         side.appendChild(nav[it[0]]);
       });
     });
+    side.appendChild(el('button', { class: 'adm__nav adm__nav--accion', type: 'button', onclick: function () { side.classList.remove('is-open'); dialogoVenta(); } }, ico('mas'), el('span', { text: 'Registrar venta' })));
+    campana = el('button', { class: 'icon-btn campana', type: 'button', 'aria-label': 'Notificaciones', 'aria-expanded': 'false', onclick: abrirNotifs }, ico('campana'), el('span', { class: 'campana__n', hidden: true }));
     live = el('span', { class: 'live' }, el('i'), el('span', { text: 'Conectando…' }));
     avisos = 'Notification' in window ? el('button', { class: 'adm__avisos', type: 'button', onclick: function () {
       Notification.requestPermission().then(pintarAvisos);
@@ -215,7 +228,7 @@
     vaciar(app).appendChild(el('div', { class: 'adm' }, side, main));
   }
   function cabecera(eyebrow, titulo, extra) {
-    return el('div', { class: 'adm__head' }, el('div', {}, main.burger, el('p', { class: 'eyebrow', text: eyebrow }), el('h1', { class: 'h1', text: titulo })), extra ? el('div', { class: 'adm__head-extra' }, extra) : null);
+    return el('div', { class: 'adm__head' }, el('div', {}, main.burger, el('p', { class: 'eyebrow', text: eyebrow }), el('h1', { class: 'h1', text: titulo })), el('div', { class: 'adm__head-extra' }, extra || null, campana));
   }
   function pintarAvisos() {
     if (!avisos) return;
@@ -662,10 +675,10 @@
         return el('li', {}, el('time', { text: fecha(a.fecha) }), el('b', { text: TIPOS[a.tipo] || a.tipo }), ' ', a.detalle ? '· ' + a.detalle : '', a.por ? ' · ' + a.por : '');
       })));
 
-    var eliminar = yo.rol === 'admin' ? el('button', { class: 'btn btn--danger btn--sm', type: 'button', text: 'Eliminar datos (Ley 1581)', onclick: function () {
-      if (!window.confirm('¿Eliminar definitivamente la solicitud ' + s.codigo + ' y su conversación? Úsalo solo si el titular pidió la supresión de sus datos.')) return;
+    var eliminar = yo.rol === 'admin' ? el('button', { class: 'btn btn--danger btn--sm', type: 'button', onclick: function () {
+      if (!window.confirm('¿Eliminar definitivamente la solicitud ' + s.codigo + ' de ' + s.nombre + ' ' + s.apellido + ', con su conversación y su historial? No se puede deshacer.')) return;
       rpc('panel_eliminar_solicitud', { p_id: s.id }).then(function () { seleccion = null; toast('Solicitud eliminada.'); ir('solicitudes'); }).catch(falla);
-    } }) : null;
+    } }, ico('basura'), 'Eliminar solicitud') : null;
 
     vaciar(detalle).appendChild(el('section', { class: 'detail', 'aria-label': 'Solicitud ' + s.codigo },
       hero,
@@ -691,19 +704,24 @@
       var sel = el('select', { class: 'select', 'aria-label': 'Periodo', onchange: function () { diasFin = Number(this.value); ir('finanzas'); } },
         [[30, 'Últimos 30 días'], [90, 'Últimos 90 días'], [365, 'Último año'], [730, 'Últimos 2 años']].map(function (d) { return el('option', { value: d[0], selected: d[0] === diasFin, text: d[1] }); }));
       var csv = el('button', { class: 'btn btn--line btn--sm', type: 'button', disabled: !f.lista.length, onclick: function () { exportarCsv(f.lista); } }, ico('descargar'), 'Exportar ventas');
-      vaciar(main).appendChild(cabecera('Ventas y comisiones', 'Finanzas', [sel, csv]));
+      var nuevaVenta = el('button', { class: 'btn btn--yellow btn--sm', type: 'button', onclick: function () { dialogoVenta(); } }, ico('mas'), 'Registrar venta');
+      var nuevoGasto = el('button', { class: 'btn btn--sm', type: 'button', onclick: function () { dialogoGasto(); } }, ico('mas'), 'Añadir gasto');
+      vaciar(main).appendChild(cabecera('Ventas, gastos y comisiones', 'Finanzas', [nuevaVenta, nuevoGasto, sel, csv]));
+      var utilidad = (Number(f.comisiones) || 0) - (Number(f.gastos) || 0);
       main.appendChild(el('div', { class: 'stats' },
         stat(plata(f.comisiones, true), 'Comisiones de RG', 'stat--oro', 'dinero'),
-        stat(plata(f.primas, true), 'Primas vendidas', 'stat--azul', 'tendencia'),
-        stat(f.ventas, 'Pólizas vendidas', '', 'escudo'),
-        stat(f.tasa_cierre == null ? null : f.tasa_cierre + ' %', 'Tasa de cierre', '', 'meta')));
+        stat(plata(f.gastos, true), 'Gastos', '', 'doc'),
+        stat(plata(utilidad, true), utilidad < 0 ? 'Pérdida (comisiones − gastos)' : 'Utilidad (comisiones − gastos)', utilidad < 0 ? 'stat--rojo' : 'stat--azul', 'tendencia'),
+        stat(f.ventas, 'Pólizas vendidas', '', 'escudo')));
       var mini = function (n, t) { return el('div', { class: 'stat' }, el('b', { text: n == null ? '—' : String(n) }), el('span', { text: t })); };
       main.appendChild(el('div', { class: 'stats stats--mini' },
         mini(plata(f.ticket, true), 'Prima promedio'),
         mini(f.pct_comision == null ? null : String(f.pct_comision).replace('.', ',') + ' %', 'Comisión promedio'),
+        mini(plata(f.primas, true), 'Primas vendidas'),
+        mini(f.tasa_cierre == null ? null : String(f.tasa_cierre).replace('.', ',') + ' %', 'Tasa de cierre'),
         mini(f.cotizadas, 'Cotizaciones abiertas'),
         mini(f.perdidas, 'Cerradas sin venta')));
-      if (!f.ventas) main.appendChild(el('div', { class: 'empty', style: 'margin-bottom:18px', text: 'Aún no hay ventas en este periodo. Cuando un asesor cierre un caso con venta (prima, comisión y aseguradora), aparecerá aquí.' }));
+      if (!f.ventas) main.appendChild(el('div', { class: 'empty', style: 'margin-bottom:18px', text: 'Aún no hay ventas en este periodo. Aparecen cuando un asesor cierra un caso con venta o cuando registras una venta con «Registrar venta».' }));
 
       var tope = Math.max.apply(null, [1].concat(f.por_mes.map(function (m) { return Number(m.comisiones) || 0; })));
       var meses = el('div', { class: 'mbars', role: 'img', 'aria-label': 'Comisiones por mes' }, f.por_mes.map(function (m) {
@@ -717,7 +735,7 @@
         }) : el('tr', {}, el('td', { colspan: 6, class: 'muted', text: 'Sin cierres en el periodo.' }))));
       var ventas = el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ['Fecha', 'Código', 'Cliente', 'Seguro', 'Aseguradora', 'Prima', 'Comisión', 'Asesor'].map(function (t) { return el('th', { scope: 'col', text: t }); }))),
         el('tbody', {}, f.lista.slice(0, 50).map(function (v) {
-          return el('tr', {}, el('td', { text: fecha(v.fecha, true) }), el('td', {}, el('b', { text: v.codigo })), el('td', { text: v.cliente }), el('td', { class: 'muted', text: (v.seguros || []).join(', ') }),
+          return el('tr', {}, el('td', { text: fecha(v.fecha, true) }), el('td', {}, el('b', { text: v.codigo }), v.origen === 'manual' ? el('small', { class: 'muted', text: ' · panel' }) : null), el('td', { text: v.cliente }), el('td', { class: 'muted', text: (v.seguros || []).join(', ') }),
             el('td', { text: v.aseguradora || '—' }), el('td', { text: plata(v.prima) }), el('td', {}, el('b', { text: plata(v.comision) })), el('td', { class: 'muted', text: v.asesor || '—' }));
         })));
       main.appendChild(el('div', { class: 'grid2' },
@@ -726,8 +744,127 @@
         el('section', { class: 'card' }, el('h2', { text: 'Ventas por tipo de seguro' }), hbars(f.por_seguro, 'seguro', 'n')),
         el('section', { class: 'card' }, el('h2', { text: 'Por qué se pierden casos' }), hbars(f.motivos, 'motivo', 'n')),
         el('section', { class: 'card' }, el('h2', { text: 'Resultado por asesor' }), el('div', { class: 'table-wrap' }, asesores)),
-        f.lista.length ? el('section', { class: 'card', style: 'grid-column:1/-1' }, el('h2', { text: 'Últimas ventas' }), el('div', { class: 'table-wrap' }, ventas)) : null));
+        f.lista.length ? el('section', { class: 'card', style: 'grid-column:1/-1' }, el('h2', { text: 'Últimas ventas' }), el('div', { class: 'table-wrap' }, ventas)) : null,
+        el('section', { class: 'card', style: 'grid-column:1/-1' },
+          el('div', { class: 'card__head' }, el('h2', { text: 'Gastos del periodo' }), el('button', { class: 'btn btn--line btn--sm', type: 'button', onclick: function () { dialogoGasto(); } }, ico('mas'), 'Añadir gasto')),
+          f.gastos_lista.length ? el('div', { class: 'grid2' },
+            el('div', {}, hbars(f.gastos_por_categoria, 'categoria', 'valor', plata)),
+            el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
+              el('thead', {}, el('tr', {}, ['Fecha', 'Concepto', 'Categoría', 'Valor', ''].map(function (t) { return el('th', { scope: 'col', text: t }); }))),
+              el('tbody', {}, f.gastos_lista.map(function (g) {
+                return el('tr', {}, el('td', { text: fecha(g.fecha + 'T12:00:00-05:00', true) }), el('td', { text: g.concepto }), el('td', { class: 'muted', text: g.categoria }),
+                  el('td', {}, el('b', { text: plata(g.valor) })),
+                  el('td', {}, el('button', { class: 'icon-btn icon-btn--danger', type: 'button', title: 'Eliminar gasto', 'aria-label': 'Eliminar gasto ' + g.concepto, onclick: function () {
+                    if (!window.confirm('¿Eliminar el gasto «' + g.concepto + '» de ' + plata(g.valor) + '?')) return;
+                    rpc('panel_gasto_eliminar', { p_id: g.id }).then(function () { toast('Gasto eliminado.'); ir('finanzas'); }).catch(falla);
+                  } }, ico('basura'))));
+              })))))
+            : el('div', { class: 'empty', text: 'Sin gastos registrados en este periodo. Usa «Añadir gasto» para llevar arriendo, nómina, publicidad y demás.' }))));
     });
+  }
+
+  // ---------- Registrar venta y gasto (ventanas) ----------
+  function ventana(titulo, eyebrow, campos, textoBoton, enviarFn, claseBoton) {
+    var err = el('p', { class: 'alert alert--error', role: 'alert', hidden: true });
+    var dlg = el('dialog', { class: 'modal', 'aria-labelledby': 'v-titulo' });
+    var enviar = el('button', { class: 'btn ' + (claseBoton || ''), type: 'submit', text: textoBoton });
+    dlg.appendChild(el('form', { class: 'modal__form', onsubmit: function (e) {
+      e.preventDefault(); err.hidden = true; enviar.disabled = true;
+      enviarFn().then(function () { dlg.close(); }).catch(function (x) { err.textContent = mensajeError(x); err.hidden = false; enviar.disabled = false; });
+    } },
+      el('p', { class: 'eyebrow', text: eyebrow }),
+      el('h2', { class: 'h1', id: 'v-titulo', style: 'font-size:1.3rem', text: titulo }),
+      el('div', { class: 'modal__campos' }, campos), err,
+      el('div', { class: 'modal__acciones' }, el('button', { class: 'btn btn--line', type: 'button', text: 'Cancelar', onclick: function () { dlg.close(); } }), enviar)));
+    dlg.addEventListener('close', function () { dlg.remove(); });
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    var primero = dlg.querySelector('input, select'); if (primero) primero.focus();
+  }
+  function campo(id, etiqueta, control) { control.id = id; return el('div', {}, el('label', { class: 'label', for: id, text: etiqueta }), control); }
+  function hoy() { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }); }
+
+  function dialogoVenta() {
+    var nombre = el('input', { class: 'input', maxlength: 100, required: true, autocomplete: 'off' });
+    var apellido = el('input', { class: 'input', maxlength: 100, autocomplete: 'off' });
+    var tel = el('input', { class: 'input', type: 'tel', maxlength: 20, inputmode: 'tel', autocomplete: 'off' });
+    var mail = el('input', { class: 'input', type: 'email', maxlength: 150, autocomplete: 'off', placeholder: 'Opcional' });
+    var seguro = el('select', { class: 'select', required: true }, [el('option', { value: '', text: 'Elige el seguro' })].concat(SEGUROS.map(function (x) { return el('option', { value: x, text: x }); })));
+    var aseg = el('input', { class: 'input', maxlength: 80, required: true, autocomplete: 'off', placeholder: 'Compañía que emite la póliza' });
+    var prima = el('input', { class: 'input', type: 'number', min: 1, step: 1, required: true, inputmode: 'numeric' });
+    var comision = el('input', { class: 'input', id: 'v-com', type: 'number', min: 0, step: 1, required: true, inputmode: 'numeric' });
+    var pct = el('small', { class: 'muted' });
+    var calc = function () { var p = Number(prima.value), c = Number(comision.value); pct.textContent = p > 0 && c >= 0 ? (c / p * 100).toFixed(1).replace('.', ',') + ' % de la prima' : ''; };
+    prima.addEventListener('input', calc); comision.addEventListener('input', calc);
+    var dia = el('input', { class: 'input', type: 'date', required: true, value: hoy(), max: hoy() });
+    var asesor = yo.rol === 'admin' ? el('select', { class: 'select' }, equipo.filter(function (p) { return p.rol === 'admin' || p.rol === 'asesor'; })
+      .map(function (p) { return el('option', { value: p.id, selected: p.id === yo.id, text: (p.nombre || p.email) + (p.id === yo.id ? ' (yo)' : '') }); })) : null;
+    ventana('Registrar venta', 'Venta fuera de la web: oficina, referido o renovación', [
+      campo('v-nombre', 'Nombre del cliente', nombre), campo('v-apellido', 'Apellido', apellido),
+      campo('v-tel', 'Teléfono', tel), campo('v-mail', 'Correo', mail),
+      campo('v-seguro', 'Seguro', seguro), campo('v-aseg', 'Aseguradora', aseg),
+      campo('v-prima', 'Prima anual (COP)', prima), el('div', {}, el('label', { class: 'label', for: 'v-com', text: 'Comisión de RG (COP)' }), comision, pct),
+      campo('v-fecha', 'Fecha de la venta', dia), asesor ? campo('v-asesor', 'Asesor que vendió', asesor) : null
+    ], 'Registrar venta', function () {
+      return rpc('panel_venta_manual', { p_nombre: nombre.value, p_apellido: apellido.value, p_telefono: tel.value, p_email: mail.value, p_seguro: seguro.value,
+        p_aseguradora: aseg.value, p_prima: Number(prima.value), p_comision: Number(comision.value), p_fecha: dia.value || null, p_asesor: asesor ? asesor.value : null })
+        .then(function (r) { toast('¡Venta registrada! ' + r.codigo); if (vista === 'finanzas' || vista === 'resumen' || vista === 'actividad') ir(vista); });
+    }, 'btn--yellow');
+  }
+
+  function dialogoGasto() {
+    var concepto = el('input', { class: 'input', maxlength: 160, required: true, autocomplete: 'off', placeholder: 'Ej.: arriendo de diciembre' });
+    var cat = el('select', { class: 'select' }, CATEGORIAS.map(function (c) { return el('option', { value: c, text: c }); }));
+    var valor = el('input', { class: 'input', type: 'number', min: 1, step: 1, required: true, inputmode: 'numeric' });
+    var dia = el('input', { class: 'input', type: 'date', required: true, value: hoy() });
+    ventana('Añadir gasto', 'Gastos de la agencia', [
+      campo('g-concepto', 'Concepto', concepto), campo('g-cat', 'Categoría', cat), campo('g-valor', 'Valor (COP)', valor), campo('g-fecha', 'Fecha', dia)
+    ], 'Guardar gasto', function () {
+      return rpc('panel_gasto_crear', { p_concepto: concepto.value, p_valor: Number(valor.value), p_categoria: cat.value, p_fecha: dia.value || null })
+        .then(function () { toast('Gasto guardado.'); if (vista === 'finanzas') ir('finanzas'); });
+    });
+  }
+
+  // ---------- Notificaciones ----------
+  var TIPO_NOTIF = { nueva: 'solicitudes', mensaje: 'chat', venta: 'dinero', asignacion: 'usuario' };
+  function cargarNotifs() {
+    return rpc('panel_notificaciones').then(function (n) { notifs = n; pintarCampana(); }).catch(function () {});
+  }
+  function pintarCampana() {
+    if (!campana) return;
+    var c = campana.lastChild;
+    c.textContent = notifs.sin_leer > 9 ? '9+' : String(notifs.sin_leer);
+    c.hidden = !notifs.sin_leer;
+    campana.setAttribute('aria-label', 'Notificaciones' + (notifs.sin_leer ? ': ' + notifs.sin_leer + ' sin leer' : ''));
+  }
+  function abrirNotifs() {
+    var previo = document.querySelector('.notif');
+    if (previo) { previo.cerrar(); return; }
+    var lista = el('div', { class: 'notif', role: 'dialog', 'aria-label': 'Notificaciones' });
+    var cerrar = function () { lista.remove(); campana.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', fuera, true); document.removeEventListener('keydown', esc); };
+    var fuera = function (e) { if (!lista.contains(e.target) && !campana.contains(e.target)) cerrar(); };
+    var esc = function (e) { if (e.key === 'Escape') { cerrar(); campana.focus(); } };
+    lista.cerrar = cerrar;
+    var pintar = function () {
+      vaciar(lista).appendChild(el('div', { class: 'notif__head' }, el('b', { text: 'Notificaciones' }),
+        notifs.sin_leer ? el('button', { class: 'link-btn', type: 'button', text: 'Marcar todas como leídas', onclick: function () {
+          rpc('panel_notificaciones_leer', {}).then(cargarNotifs).then(pintar).catch(falla);
+        } }) : null));
+      if (!notifs.items.length) { lista.appendChild(el('p', { class: 'notif__vacio', text: 'No tienes notificaciones. Aquí te avisamos de solicitudes nuevas, mensajes de clientes, casos asignados y ventas.' })); return; }
+      lista.appendChild(el('ul', {}, notifs.items.map(function (n) {
+        return el('li', {}, el('button', { class: 'notif__item' + (n.leida ? '' : ' is-new'), type: 'button', onclick: function () {
+          cerrar();
+          (n.leida ? Promise.resolve() : rpc('panel_notificaciones_leer', { p_id: n.id }).then(cargarNotifs)).catch(function () {});
+          if (n.solicitud_id) ir('solicitudes').then(function () { abrirDetalle(n.solicitud_id); });
+        } }, el('span', { class: 'notif__ico notif__ico--' + n.tipo }, ico(TIPO_NOTIF[n.tipo] || 'campana')),
+          el('span', {}, el('b', { text: n.titulo }), n.texto ? el('small', { text: n.texto }) : null, el('time', { text: hace(n.fecha) }))));
+      })));
+    };
+    pintar();
+    campana.parentNode.appendChild(lista);
+    campana.setAttribute('aria-expanded', 'true');
+    setTimeout(function () { document.addEventListener('click', fuera, true); document.addEventListener('keydown', esc); }, 0);
+    cargarNotifs().then(function () { if (lista.isConnected) pintar(); });
   }
   function exportarCsv(lista) {
     descargarCsv('ventas-rg', [['Fecha', 'Código', 'Cliente', 'Seguros', 'Aseguradora', 'Prima', 'Comisión', 'Asesor']].concat(lista.map(function (v) {
@@ -838,12 +975,20 @@
   // ---------- Actividad ----------
   function verActividad() {
     return rpc('panel_actividad', { p_limite: 150 }).then(function (a) {
-      vaciar(main).appendChild(cabecera('Registro', 'Actividad'));
+      var borrarTodo = yo.rol === 'admin' && a.length ? el('button', { class: 'btn btn--danger btn--sm', type: 'button', onclick: function () {
+        if (!window.confirm('¿Borrar todo el registro de actividad? No se puede deshacer. Las solicitudes, clientes y ventas no se tocan.')) return;
+        rpc('panel_actividad_eliminar', { p_todo: true }).then(function (r) { toast('Registro borrado (' + r.borradas + ').'); ir('actividad'); }).catch(falla);
+      } }, ico('basura'), 'Borrar todo') : null;
+      vaciar(main).appendChild(cabecera('Registro', 'Actividad', borrarTodo));
       if (!a.length) { main.appendChild(el('div', { class: 'empty', text: 'Sin actividad todavía.' })); return; }
       main.appendChild(el('div', { class: 'card' }, el('ul', { class: 'timeline' }, a.map(function (x) {
         return el('li', {}, el('time', { text: fecha(x.fecha) }), el('b', { text: TIPOS[x.tipo] || x.tipo }),
           x.codigo ? el('span', {}, ' · ', el('a', { href: '#', text: x.codigo + ' ' + (x.cliente || ''), onclick: function (e) { e.preventDefault(); ir('solicitudes').then(function () { abrirDetalle(x.solicitud_id); }); } })) : null,
-          x.detalle ? ' · ' + x.detalle : '', x.por ? ' · ' + x.por : '');
+          x.detalle ? ' · ' + x.detalle : '', x.por ? ' · ' + x.por : '',
+          yo.rol === 'admin' ? el('button', { class: 'icon-btn icon-btn--danger timeline__borrar', type: 'button', title: 'Borrar esta entrada', 'aria-label': 'Borrar esta entrada', onclick: function () {
+            var li = this.closest('li');
+            rpc('panel_actividad_eliminar', { p_id: x.id }).then(function () { li.remove(); toast('Entrada borrada.'); }).catch(falla);
+          } }, ico('basura')) : null);
       }))));
     });
   }
@@ -922,15 +1067,19 @@
   }
   function escucharCambios() {
     canal = sb.channel('panel-rg')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'solicitudes' }, function () { avisar('Nueva solicitud recibida.'); refrescar(); })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mensajes' }, function (p) { if (p.new && p.new.autor === 'cliente') avisar('Nuevo mensaje de un cliente.'); refrescar(); })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'solicitudes' }, refrescar)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mensajes' }, refrescar)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notificaciones', filter: 'para=eq.' + yo.id }, function (p) {
+        if (p.new) avisar(p.new.titulo + (p.new.texto ? ' — ' + p.new.texto : ''));
+        cargarNotifs();
+      })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'solicitudes' }, refrescar)
       .subscribe(function (estado) {
         var on = estado === 'SUBSCRIBED';
         live.classList.toggle('on', on);
         live.lastChild.textContent = on ? 'En vivo' : 'Actualización cada minuto';
       });
-    setInterval(function () { if (!document.hidden && !live.classList.contains('on')) refrescar(); }, 60000);
+    setInterval(function () { if (!document.hidden && !live.classList.contains('on')) { refrescar(); cargarNotifs(); } }, 60000);
   }
 
   // ---------- Arranque ----------

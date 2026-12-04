@@ -506,8 +506,15 @@ begin
         select unnest(seguros) seguro, count(*) n from g group by 1 order by 2 desc limit 12) t), '[]'::json),
     'motivos', coalesce((select json_agg(json_build_object('motivo', motivo_cierre, 'n', n) order by n desc) from (
         select motivo_cierre, count(*) n from c where estado = 'perdida' group by 1 order by 2 desc limit 8) t), '[]'::json),
+    'gastos', (select coalesce(sum(valor), 0) from public.gastos where fecha >= (v_desde at time zone 'America/Bogota')::date),
+    'gastos_lista', coalesce((select json_agg(x order by x.fecha desc, x.id desc) from (
+        select gs.id, gs.fecha, gs.concepto, gs.categoria, gs.valor, p.nombre por
+        from public.gastos gs left join public.perfiles p on p.id = gs.creado_por
+        where gs.fecha >= (v_desde at time zone 'America/Bogota')::date order by gs.fecha desc, gs.id desc limit 200) x), '[]'::json),
+    'gastos_por_categoria', coalesce((select json_agg(json_build_object('categoria', categoria, 'valor', valor) order by valor desc) from (
+        select categoria, sum(valor) valor from public.gastos where fecha >= (v_desde at time zone 'America/Bogota')::date group by 1) t), '[]'::json),
     'lista', coalesce((select json_agg(x order by x.fecha desc) from (
-        select public.codigo(g.numero) codigo, g.cerrada_at fecha, g.nombre || ' ' || g.apellido cliente, g.seguros, g.aseguradora,
+        select g.origen, public.codigo(g.numero) codigo, g.cerrada_at fecha, g.nombre || ' ' || g.apellido cliente, g.seguros, g.aseguradora,
                g.prima, g.comision, p.nombre asesor
         from g left join public.perfiles p on p.id = g.asignado_a order by g.cerrada_at desc limit 300) x), '[]'::json)
   ) into v;
@@ -586,7 +593,7 @@ declare v json;
 begin
   perform public.exigir_equipo();
   select coalesce(json_agg(x), '[]'::json) into v from (
-    select a.created_at as fecha, a.tipo, a.detalle, p.nombre as por, a.solicitud_id,
+    select a.id, a.created_at as fecha, a.tipo, a.detalle, p.nombre as por, a.solicitud_id,
            public.codigo(s.numero) as codigo, s.nombre || ' ' || s.apellido as cliente
     from public.actividad a left join public.perfiles p on p.id = a.actor_id left join public.solicitudes s on s.id = a.solicitud_id
     order by a.created_at desc limit least(greatest(p_limite, 1), 300)) x;
@@ -663,7 +670,7 @@ begin
   perform public.exigir_admin();
   select public.codigo(numero) into v_cod from public.solicitudes where id = p_id;
   delete from public.solicitudes where id = p_id;
-  insert into public.actividad (actor_id, tipo, detalle) values (auth.uid(), 'eliminada', coalesce(v_cod, '') || ' eliminada a petición del titular');
+  insert into public.actividad (actor_id, tipo, detalle) values (auth.uid(), 'eliminada', 'Solicitud ' || coalesce(v_cod, '') || ' eliminada');
   return json_build_object('ok', true);
 end $$;
 
@@ -677,6 +684,183 @@ returns json language sql stable security definer set search_path = public as $$
 $$;
 
 -- ---------------------------------------------------------------------------
+-- 4b. Ventas manuales, gastos, borrar actividad y notificaciones del equipo
+-- ---------------------------------------------------------------------------
+-- De dónde viene la solicitud: 'web' (formulario/Mi cuenta) o 'manual' (venta registrada en el panel)
+alter table public.solicitudes add column if not exists origen text not null default 'web';
+
+create table if not exists public.gastos (
+  id          bigint generated always as identity primary key,
+  fecha       date not null default (now() at time zone 'America/Bogota')::date,
+  concepto    text not null check (char_length(concepto) between 1 and 160),
+  categoria   text not null default 'Otros',
+  valor       numeric(14, 0) not null check (valor > 0),
+  creado_por  uuid references public.perfiles(id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+create index if not exists gastos_fecha_idx on public.gastos (fecha desc);
+
+create table if not exists public.notificaciones (
+  id            bigint generated always as identity primary key,
+  para          uuid not null references public.perfiles(id) on delete cascade,
+  tipo          text not null,
+  titulo        text not null,
+  texto         text not null default '',
+  solicitud_id  uuid references public.solicitudes(id) on delete cascade,
+  leida         boolean not null default false,
+  created_at    timestamptz not null default now()
+);
+create index if not exists notificaciones_para_idx on public.notificaciones (para, created_at desc);
+
+-- Venta que no llegó por la web (cliente de oficina, referido, renovación): queda como caso ganado
+create or replace function public.panel_venta_manual(p_nombre text, p_apellido text, p_telefono text, p_email text, p_seguro text,
+                                                     p_aseguradora text, p_prima numeric, p_comision numeric,
+                                                     p_fecha date default null, p_asesor uuid default null)
+returns json language plpgsql security definer set search_path = public as $$
+declare
+  v_nom text := public.limpiar(p_nombre, 100); v_ape text := public.limpiar(p_apellido, 100);
+  v_tel text := public.limpiar(p_telefono, 20); v_mail text := lower(public.limpiar(p_email, 150));
+  v_seg text := public.limpiar(p_seguro, 80); v_aseg text := public.limpiar(p_aseguradora, 80);
+  v_fecha date := coalesce(p_fecha, (now() at time zone 'America/Bogota')::date);
+  v_cuando timestamptz; v_asesor uuid := auth.uid(); v_id uuid; v_num bigint;
+begin
+  perform public.exigir_equipo();
+  if p_asesor is not null and p_asesor <> auth.uid() then
+    perform public.exigir_admin();  -- solo la administración registra ventas a nombre de otro asesor
+    if not exists (select 1 from public.perfiles where id = p_asesor and rol in ('admin', 'asesor')) then raise exception 'ASESOR_INVALIDO'; end if;
+    v_asesor := p_asesor;
+  end if;
+  if v_nom = '' then raise exception 'FALTA_NOMBRE'; end if;
+  if v_mail <> '' and v_mail !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'CORREO_INVALIDO'; end if;
+  if v_seg = '' then raise exception 'FALTA_SEGURO'; end if;
+  if v_aseg = '' then raise exception 'FALTA_ASEGURADORA'; end if;
+  if p_prima is null or p_prima <= 0 or p_prima > 100000000000 then raise exception 'PRIMA_INVALIDA'; end if;
+  if p_comision is null or p_comision < 0 or p_comision > p_prima then raise exception 'COMISION_INVALIDA'; end if;
+  if v_fecha > (now() at time zone 'America/Bogota')::date or v_fecha < (now() at time zone 'America/Bogota')::date - 1825 then raise exception 'FECHA_INVALIDA'; end if;
+  v_cuando := (v_fecha + time '12:00') at time zone 'America/Bogota';
+  insert into public.solicitudes (nombre, apellido, email, telefono, seguros, mensaje, autorizacion_at, estado, asignado_a,
+                                  primera_respuesta_at, ultimo_mensaje_at, pendiente_equipo, reclamada_at, cerrada_at,
+                                  prima, comision, aseguradora, origen, created_at, updated_at)
+  values (v_nom, v_ape, v_mail, v_tel, array[v_seg], 'Venta registrada en el panel', now(), 'ganada', v_asesor,
+          v_cuando, v_cuando, false, v_cuando, v_cuando, round(p_prima), round(p_comision), v_aseg, 'manual', v_cuando, now())
+  returning id, numero into v_id, v_num;
+  insert into public.actividad (actor_id, solicitud_id, tipo, detalle)
+  values (auth.uid(), v_id, 'venta_manual', 'Venta registrada en el panel · ' || v_aseg);
+  return json_build_object('ok', true, 'id', v_id, 'codigo', public.codigo(v_num));
+end $$;
+
+create or replace function public.panel_gasto_crear(p_concepto text, p_valor numeric, p_categoria text default 'Otros', p_fecha date default null)
+returns json language plpgsql security definer set search_path = public as $$
+declare v_con text := public.limpiar(p_concepto, 160); v_cat text := coalesce(nullif(public.limpiar(p_categoria, 40), ''), 'Otros');
+        v_fecha date := coalesce(p_fecha, (now() at time zone 'America/Bogota')::date); v_id bigint;
+begin
+  perform public.exigir_admin();
+  if v_con = '' then raise exception 'FALTA_CONCEPTO'; end if;
+  if p_valor is null or p_valor <= 0 or p_valor > 100000000000 then raise exception 'VALOR_INVALIDO'; end if;
+  if v_fecha > (now() at time zone 'America/Bogota')::date + 31 or v_fecha < (now() at time zone 'America/Bogota')::date - 1825 then raise exception 'FECHA_INVALIDA'; end if;
+  insert into public.gastos (fecha, concepto, categoria, valor, creado_por) values (v_fecha, v_con, v_cat, round(p_valor), auth.uid()) returning id into v_id;
+  insert into public.actividad (actor_id, tipo, detalle) values (auth.uid(), 'gasto', v_con || ' · $' || replace(to_char(round(p_valor), 'FM999,999,999,999'), ',', '.'));
+  return json_build_object('ok', true, 'id', v_id);
+end $$;
+
+create or replace function public.panel_gasto_eliminar(p_id bigint)
+returns json language plpgsql security definer set search_path = public as $$
+declare v public.gastos;
+begin
+  perform public.exigir_admin();
+  delete from public.gastos where id = p_id returning * into v;
+  if v.id is null then raise exception 'NO_EXISTE'; end if;
+  insert into public.actividad (actor_id, tipo, detalle) values (auth.uid(), 'gasto_eliminado', v.concepto || ' · $' || replace(to_char(v.valor, 'FM999,999,999,999'), ',', '.'));
+  return json_build_object('ok', true);
+end $$;
+
+-- Borrar una entrada del registro de actividad, o todo el registro (solo admin)
+create or replace function public.panel_actividad_eliminar(p_id bigint default null, p_todo boolean default false)
+returns json language plpgsql security definer set search_path = public as $$
+declare n integer;
+begin
+  perform public.exigir_admin();
+  if p_todo then delete from public.actividad where true;
+  elsif p_id is not null then delete from public.actividad where id = p_id;
+  else raise exception 'NO_EXISTE'; end if;
+  get diagnostics n = row_count;
+  return json_build_object('ok', true, 'borradas', n);
+end $$;
+
+-- Notificaciones: lista propia y marcar como leídas
+create or replace function public.panel_notificaciones()
+returns json language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public.exigir_equipo();
+  return json_build_object(
+    'sin_leer', (select count(*) from public.notificaciones where para = auth.uid() and not leida),
+    'items', coalesce((select json_agg(x) from (
+      select n.id, n.tipo, n.titulo, n.texto, n.solicitud_id, n.leida, n.created_at as fecha
+      from public.notificaciones n where n.para = auth.uid() order by n.created_at desc limit 40) x), '[]'::json));
+end $$;
+
+create or replace function public.panel_notificaciones_leer(p_id bigint default null)
+returns json language plpgsql security definer set search_path = public as $$
+begin
+  perform public.exigir_equipo();
+  update public.notificaciones set leida = true where para = auth.uid() and not leida and (p_id is null or id = p_id);
+  -- Se guardan solo las últimas 200 por persona
+  delete from public.notificaciones where para = auth.uid() and id not in (
+    select id from public.notificaciones where para = auth.uid() order by created_at desc limit 200);
+  return json_build_object('ok', true);
+end $$;
+
+-- Reparte una notificación (sin avisarse a sí mismo)
+create or replace function public.notificar(p_para uuid[], p_tipo text, p_titulo text, p_texto text, p_solicitud uuid)
+returns void language sql security definer set search_path = public as $$
+  insert into public.notificaciones (para, tipo, titulo, texto, solicitud_id)
+  select distinct u, p_tipo, left(p_titulo, 120), left(coalesce(p_texto, ''), 240), p_solicitud
+  from unnest(p_para) u
+  where u is not null and u is distinct from auth.uid() and exists (select 1 from public.perfiles where id = u and rol in ('admin', 'asesor'));
+$$;
+create or replace function public.ids_rol(p_roles text[])
+returns uuid[] language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg(id), '{}') from public.perfiles where rol = any(p_roles);
+$$;
+
+-- Asesores y administración: solicitud nueva. Administración: ventas. Asesor del caso (y administración): mensajes y asignaciones.
+create or replace function public.notif_solicitudes()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_cli text := btrim(new.nombre || ' ' || new.apellido); v_cod text := public.codigo(new.numero);
+begin
+  if tg_op = 'INSERT' and new.origen = 'web' then
+    perform public.notificar(public.ids_rol(array['admin', 'asesor']), 'nueva', 'Nueva solicitud · ' || v_cod,
+      v_cli || coalesce(' · ' || nullif(array_to_string(new.seguros, ', '), ''), ''), new.id);
+  end if;
+  if new.estado = 'ganada' and (tg_op = 'INSERT' or old.estado is distinct from 'ganada') then
+    perform public.notificar(public.ids_rol(array['admin']), 'venta', 'Venta cerrada · ' || v_cod,
+      v_cli || ' · ' || coalesce(new.aseguradora, '') || ' · comisión $' || replace(to_char(coalesce(new.comision, 0), 'FM999,999,999,999'), ',', '.')
+        || coalesce(' · ' || (select nombre from public.perfiles where id = new.asignado_a), ''), new.id);
+  end if;
+  if tg_op = 'UPDATE' and new.asignado_a is not null and new.asignado_a is distinct from old.asignado_a and new.asignado_a is distinct from auth.uid() then
+    perform public.notificar(array[new.asignado_a], 'asignacion', 'Te asignaron el caso ' || v_cod, v_cli, new.id);
+  end if;
+  return null;
+end $$;
+drop trigger if exists rg_notif_solicitudes on public.solicitudes;
+create trigger rg_notif_solicitudes after insert or update on public.solicitudes for each row execute function public.notif_solicitudes();
+
+create or replace function public.notif_mensajes()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare s public.solicitudes;
+begin
+  if new.autor <> 'cliente' then return null; end if;
+  select * into s from public.solicitudes where id = new.solicitud_id;
+  if s.created_at = new.created_at then return null; end if;  -- mensaje inicial del formulario: ya se avisó como solicitud nueva
+  perform public.notificar(
+    case when s.asignado_a is null then public.ids_rol(array['admin', 'asesor']) else array[s.asignado_a] || public.ids_rol(array['admin']) end,
+    'mensaje', 'Mensaje de ' || btrim(s.nombre || ' ' || s.apellido) || ' · ' || public.codigo(s.numero), left(new.texto, 160), s.id);
+  return null;
+end $$;
+drop trigger if exists rg_notif_mensajes on public.mensajes;
+create trigger rg_notif_mensajes after insert on public.mensajes for each row execute function public.notif_mensajes();
+
+-- ---------------------------------------------------------------------------
 -- 5. Seguridad: RLS y permisos de ejecución
 -- ---------------------------------------------------------------------------
 alter table public.perfiles    enable row level security;
@@ -685,6 +869,8 @@ alter table public.mensajes    enable row level security;
 alter table public.actividad   enable row level security;
 alter table public.limites     enable row level security;
 alter table public.rg_ai_uso   enable row level security;
+alter table public.gastos      enable row level security;
+alter table public.notificaciones enable row level security;
 
 -- Lectura solo para el equipo (la necesita el aviso en tiempo real del panel). Sin escritura directa.
 drop policy if exists "equipo_lee_solicitudes" on public.solicitudes;
@@ -692,6 +878,8 @@ create policy "equipo_lee_solicitudes" on public.solicitudes for select to authe
 drop policy if exists "equipo_lee_mensajes" on public.mensajes;
 create policy "equipo_lee_mensajes" on public.mensajes for select to authenticated using ((select public.es_equipo()));
 drop policy if exists "perfil_propio" on public.perfiles;
+drop policy if exists "notificaciones_propias" on public.notificaciones;
+create policy "notificaciones_propias" on public.notificaciones for select to authenticated using (para = (select auth.uid()));
 create policy "perfil_propio" on public.perfiles for select to authenticated using (id = (select auth.uid()));
 
 revoke all on all tables in schema public from anon;
@@ -706,7 +894,9 @@ begin
              'crear_solicitud', 'caso_ver', 'caso_responder', 'rg_ai_registrar', 'datos_notificacion', 'dentro_del_limite',
              'panel_yo', 'panel_solicitudes', 'panel_solicitud', 'panel_actualizar', 'panel_enviar_mensaje', 'panel_marcar_atendida',
              'panel_registrar_contacto', 'panel_clientes', 'panel_actividad', 'panel_resumen', 'panel_equipo', 'panel_cambiar_rol',
-             'panel_eliminar_solicitud', 'panel_reclamar', 'panel_soltar', 'panel_cerrar', 'panel_finanzas', 'exigir_equipo', 'exigir_admin', 'crear_perfil', 'cliente_resumen', 'cliente_actualizar')
+             'panel_eliminar_solicitud', 'panel_reclamar', 'panel_soltar', 'panel_cerrar', 'panel_finanzas', 'exigir_equipo', 'exigir_admin', 'crear_perfil', 'cliente_resumen', 'cliente_actualizar',
+             'panel_venta_manual', 'panel_gasto_crear', 'panel_gasto_eliminar', 'panel_actividad_eliminar', 'panel_notificaciones',
+             'panel_notificaciones_leer', 'notificar', 'ids_rol', 'notif_solicitudes', 'notif_mensajes')
   loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
@@ -735,6 +925,12 @@ grant execute on function public.panel_reclamar(uuid) to authenticated;
 grant execute on function public.panel_soltar(uuid) to authenticated;
 grant execute on function public.panel_cerrar(uuid, text, numeric, numeric, text, text) to authenticated;
 grant execute on function public.panel_finanzas(integer) to authenticated;
+grant execute on function public.panel_venta_manual(text, text, text, text, text, text, numeric, numeric, date, uuid) to authenticated;
+grant execute on function public.panel_gasto_crear(text, numeric, text, date) to authenticated;
+grant execute on function public.panel_gasto_eliminar(bigint) to authenticated;
+grant execute on function public.panel_actividad_eliminar(bigint, boolean) to authenticated;
+grant execute on function public.panel_notificaciones() to authenticated;
+grant execute on function public.panel_notificaciones_leer(bigint) to authenticated;
 -- rg_ai_registrar y datos_notificacion: solo service_role (Edge Functions), que no necesita grant explícito en Supabase.
 grant execute on function public.rg_ai_registrar(text, integer, integer, integer, integer) to service_role;
 grant execute on function public.datos_notificacion(uuid) to service_role;
@@ -748,5 +944,6 @@ begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     begin alter publication supabase_realtime add table public.solicitudes; exception when duplicate_object then null; end;
     begin alter publication supabase_realtime add table public.mensajes; exception when duplicate_object then null; end;
+    begin alter publication supabase_realtime add table public.notificaciones; exception when duplicate_object then null; end;
   end if;
 end $$;
