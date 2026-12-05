@@ -14,15 +14,15 @@
       el('span', { class: 'polizas__txt' }, ico('escudo'), el('span', {}, el('b', { text: 'Mis pólizas vigentes' }), el('span', { text: 'Consulta tus pólizas, vencimientos y documentos en Soft Seguros' }))),
       el('span', { class: 'polizas__ir', 'aria-hidden': 'true' }, ico('externo'))) : null;
   }
-  // Horario de atención: lunes a viernes, 8:00 a. m. a 5:30 p. m. (hora de Colombia)
+  // Horario de atención: lunes a viernes, 8:00 a. m. a 6:00 p. m. (hora de Colombia)
   function horario() {
     var p = new Intl.DateTimeFormat('en-US', { weekday: 'short', hour: 'numeric', minute: 'numeric', hour12: false, timeZone: 'America/Bogota' }).formatToParts(new Date());
     var v = {}; p.forEach(function (x) { v[x.type] = x.value; });
     var min = Number(v.hour) % 24 * 60 + Number(v.minute);
-    var abierto = ['Sat', 'Sun'].indexOf(v.weekday) < 0 && min >= 480 && min < 1050;
+    var abierto = ['Sat', 'Sun'].indexOf(v.weekday) < 0 && min >= 480 && min < 1080;
     return el('div', { class: 'horario' + (abierto ? ' is-abierto' : '') }, ico('reloj'),
       el('div', {}, el('b', { text: abierto ? 'Estamos atendiendo ahora' : 'Fuera del horario de atención' }),
-        el('span', { class: 'muted', text: 'Lunes a viernes, 8:00 a. m. – 5:30 p. m.' + (abierto ? '' : ' Déjanos tu mensaje y te respondemos en horario hábil.') })));
+        el('span', { class: 'muted', text: 'Lunes a viernes, 8:00 a. m. – 6:00 p. m.' + (abierto ? '' : ' Déjanos tu mensaje y te respondemos en horario hábil.') })));
   }
   var aqui = location.href.split('#')[0];
 
