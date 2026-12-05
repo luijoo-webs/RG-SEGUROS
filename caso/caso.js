@@ -45,18 +45,38 @@
       div.className = 'msg msg--' + m.autor;
       div.textContent = m.texto;
       var pie = document.createElement('small');
-      pie.textContent = (m.autor === 'cliente' ? 'Tú' : (c.asesor || 'Asesor RG')) + ' · ' + fecha(m.fecha);
+      if (m.ia) div.className += ' msg--ia';
+      pie.textContent = (m.autor === 'cliente' ? 'Tú' : m.ia ? 'RG AI · asistente virtual' : (c.asesor || 'Asesor RG')) + ' · ' + fecha(m.fecha);
       div.appendChild(pie);
       hilo.appendChild(div);
     });
+    if (pensando) hilo.appendChild(burbuja());
   };
 
-  var cargar = function () {
+  // RG AI atiende mientras ningún asesor haya escrito: le toca cuando el último mensaje es del cliente
+  var pensando = false;
+  var burbuja = function () {
+    var b = document.createElement('div');
+    b.className = 'msg msg--asesor msg--ia msg--pensando';
+    b.textContent = 'RG AI está escribiendo…';
+    return b;
+  };
+  var atender = function (c) {
+    var u = c.mensajes[c.mensajes.length - 1];
+    if (pensando || !c.ia_activa || (u && u.autor !== 'cliente')) return;
+    pensando = true; ultimo = ''; pintar(c);
+    fetch(RG.url + '/functions/v1/rg-ai', { method: 'POST', headers: RG.headers(), body: JSON.stringify({ caso: token }) })
+      .catch(function () {})
+      .then(function () { pensando = false; ultimo = ''; return cargar(true); });
+  };
+
+  var cargar = function (sinIA) {
     return RG.rpc('caso_ver', { p_token: token }).then(function (c) {
       if (!c) { mostrarError('No encontramos esta solicitud. Es posible que el enlace esté incompleto o que la solicitud haya sido eliminada.'); return; }
       aviso.hidden = true;
       $('resumen').hidden = $('conversacion').hidden = $('guardar').hidden = false;
       pintar(c);
+      if (!sinIA) atender(c);
     }).catch(function () { mostrarError('No pudimos cargar tu solicitud. Revisa tu conexión e inténtalo de nuevo.'); });
   };
 

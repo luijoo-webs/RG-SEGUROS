@@ -90,6 +90,11 @@ a { color: var(--navy); }
 .msg--asesor small { color: #c7cdea; }
 .msg--interno { align-self: flex-end; border-radius: 16px 16px 4px 16px; background: #fffbe3; color: var(--ink); border: 1px dashed #e3c40f; box-shadow: none; }
 .msg--interno small { color: #7a6a00; }
+.msg--ia { background: #24306b; border-color: #3a4a9a; }
+.msg--ia small::before { content: "✦ "; color: var(--yellow); }
+.msg--pensando { opacity: .75; font-style: italic; animation: rg-pulso 1.2s ease-in-out infinite; }
+@keyframes rg-pulso { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .msg--pensando { animation: none; } }
 
 /* ---------- Página de caso del cliente y encabezado de Mi cuenta ---------- */
 .caso-top { position: relative; background: var(--grad); color: #fff; overflow: hidden; }
@@ -474,3 +479,13 @@ a { color: var(--navy); }
   .msg { max-width: 92%; }
   .polizas__txt > .icon { display: none; }
 }
+
+/* RG AI en el detalle del caso */
+.ia-caja { margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: #f4f6ff; }
+.ia-caja--completa { background: #ecfbf1; border-color: #9bd8b0; }
+.ia-caja--humano { background: #fff4e5; border-color: #f0b46b; }
+.ia-caja--apagada { background: #f6f6f6; }
+.ia-caja__top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
+.ia-caja__top .link-btn { margin-left: auto; }
+.ia-caja__res { margin: 8px 0 0; white-space: pre-wrap; font-size: .9rem; }
+.ia-caja small { display: block; margin-top: 6px; }

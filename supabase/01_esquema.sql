@@ -72,6 +72,13 @@ create table if not exists public.mensajes (
   created_at    timestamptz not null default now()
 );
 create index if not exists mensajes_solicitud_idx on public.mensajes (solicitud_id, created_at);
+-- RG AI en el caso (sección 4c). -- Las solicitudes que ya existían quedan con la IA apagada; las nuevas la tienen activa.
+alter table public.solicitudes add column if not exists ia_estado text not null default 'apagada';
+alter table public.solicitudes alter column ia_estado set default 'activa';
+alter table public.solicitudes drop constraint if exists solicitudes_ia_estado_check;
+alter table public.solicitudes add constraint solicitudes_ia_estado_check check (ia_estado in ('activa', 'completa', 'humano', 'apagada'));
+alter table public.solicitudes add column if not exists ia_resumen text;
+alter table public.mensajes add column if not exists ia boolean not null default false;
 
 create table if not exists public.actividad (
   id            bigint generated always as identity primary key,
@@ -234,7 +241,9 @@ returns json language sql stable security definer set search_path = public as $$
     'seguros', s.seguros,
     'creada', s.created_at,
     'asesor', (select nullif(p.nombre, '') from public.perfiles p where p.id = s.asignado_a),
-    'mensajes', coalesce((select json_agg(json_build_object('autor', m.autor, 'texto', m.texto, 'fecha', m.created_at) order by m.created_at)
+    'ia_activa', s.ia_estado = 'activa' and s.estado in ('nueva', 'en_gestion', 'cotizada')
+                 and not exists (select 1 from public.mensajes m where m.solicitud_id = s.id and m.autor = 'asesor' and not m.ia and not m.interno),
+    'mensajes', coalesce((select json_agg(json_build_object('autor', m.autor, 'ia', m.ia, 'texto', m.texto, 'fecha', m.created_at) order by m.created_at)
                           from public.mensajes m where m.solicitud_id = s.id and not m.interno), '[]'::json))
   from public.solicitudes s where s.token = p_token;
 $$;
@@ -357,9 +366,9 @@ begin
     'estado', s.estado, 'asignado_a', s.asignado_a, 'pendiente_equipo', s.pendiente_equipo,
     'asignado_nombre', (select nombre from public.perfiles where id = s.asignado_a),
     'reclamada_at', s.reclamada_at, 'cerrada_at', s.cerrada_at, 'prima', s.prima, 'comision', s.comision,
-    'aseguradora', s.aseguradora, 'motivo_cierre', s.motivo_cierre,
+    'aseguradora', s.aseguradora, 'motivo_cierre', s.motivo_cierre, 'ia_estado', s.ia_estado, 'ia_resumen', s.ia_resumen,
     'otras', (select count(*) - 1 from public.solicitudes o where lower(o.email) = lower(s.email)),
-    'mensajes', coalesce((select json_agg(json_build_object('id', m.id, 'autor', m.autor, 'interno', m.interno, 'texto', m.texto,
+    'mensajes', coalesce((select json_agg(json_build_object('id', m.id, 'autor', m.autor, 'interno', m.interno, 'ia', m.ia, 'texto', m.texto,
                           'fecha', m.created_at, 'por', p.nombre) order by m.created_at)
                           from public.mensajes m left join public.perfiles p on p.id = m.autor_id where m.solicitud_id = s.id), '[]'::json),
     'actividad', coalesce((select json_agg(json_build_object('tipo', a.tipo, 'detalle', a.detalle, 'fecha', a.created_at, 'por', p.nombre) order by a.created_at desc)
@@ -534,6 +543,7 @@ begin
   if not coalesce(p_interno, false) then
     update public.solicitudes set
       ultimo_mensaje_at = now(), pendiente_equipo = false, updated_at = now(),
+      ia_estado = case when ia_estado = 'activa' then 'apagada' else ia_estado end,
       primera_respuesta_at = coalesce(primera_respuesta_at, now()),
       estado = case when estado = 'nueva' then 'en_gestion' else estado end,
       reclamada_at = case when asignado_a is null then now() else reclamada_at end,
@@ -851,7 +861,8 @@ declare s public.solicitudes;
 begin
   if new.autor <> 'cliente' then return null; end if;
   select * into s from public.solicitudes where id = new.solicitud_id;
-  if s.created_at = new.created_at then return null; end if;  -- mensaje inicial del formulario: ya se avisó como solicitud nueva
+  -- Mientras RG AI conversa (ya respondió) no se avisa cada mensaje: avisa ella al terminar
+  if s.created_at = new.created_at or (s.ia_estado = 'activa' and exists (select 1 from public.mensajes m where m.solicitud_id = s.id and m.ia)) then return null; end if;  -- mensaje inicial del formulario: ya se avisó como solicitud nueva
   perform public.notificar(
     case when s.asignado_a is null then public.ids_rol(array['admin', 'asesor']) else array[s.asignado_a] || public.ids_rol(array['admin']) end,
     'mensaje', 'Mensaje de ' || btrim(s.nombre || ' ' || s.apellido) || ' · ' || public.codigo(s.numero), left(new.texto, 160), s.id);
@@ -859,6 +870,69 @@ begin
 end $$;
 drop trigger if exists rg_notif_mensajes on public.mensajes;
 create trigger rg_notif_mensajes after insert on public.mensajes for each row execute function public.notif_mensajes();
+
+-- ---------------------------------------------------------------------------
+-- 4c. RG AI en el caso: responde al cliente y recoge los datos para cotizar
+-- ---------------------------------------------------------------------------
+-- (columnas ia_estado, ia_resumen y mensajes.ia: sección 1)
+
+-- Datos del caso para la Edge Function (solo service_role). Si un asesor ya escribió, la IA queda fuera.
+create or replace function public.ia_contexto(p_token uuid)
+returns json language sql stable security definer set search_path = public as $$
+  select json_build_object('codigo', public.codigo(s.numero), 'nombre', s.nombre, 'apellido', s.apellido,
+    'email', s.email, 'telefono', s.telefono, 'seguros', s.seguros,
+    'ia_estado', case when exists (select 1 from public.mensajes m where m.solicitud_id = s.id and m.autor = 'asesor' and not m.ia and not m.interno)
+                      then 'apagada' else s.ia_estado end,
+    'respuestas_ia', (select count(*) from public.mensajes m where m.solicitud_id = s.id and m.ia and not m.interno),
+    'mensajes', coalesce((select json_agg(json_build_object('autor', m.autor, 'texto', m.texto) order by m.created_at)
+                          from public.mensajes m where m.solicitud_id = s.id and not m.interno), '[]'::json))
+  from public.solicitudes s where s.token = p_token and s.estado in ('nueva', 'en_gestion', 'cotizada');
+$$;
+
+-- Guarda la respuesta de la IA. p_estado: 'activa' (sigue preguntando), 'completa' (ya tiene los datos) o 'humano' (pasa a un asesor)
+create or replace function public.ia_guardar(p_token uuid, p_texto text, p_estado text default 'activa', p_resumen text default null)
+returns json language plpgsql security definer set search_path = public as $$
+declare s public.solicitudes; v_txt text := public.limpiar(p_texto, 3000); v_res text := public.limpiar(p_resumen, 1500); v_ult text;
+begin
+  if p_estado not in ('activa', 'completa', 'humano') then raise exception 'ESTADO_INVALIDO'; end if;
+  select * into s from public.solicitudes where token = p_token for update;
+  if s.id is null or s.ia_estado <> 'activa' or v_txt = '' then return json_build_object('guardado', false); end if;
+  if exists (select 1 from public.mensajes where solicitud_id = s.id and autor = 'asesor' and not ia and not interno) then return json_build_object('guardado', false); end if;
+  -- Otra llamada ya respondió: el último mensaje visible no es del cliente
+  select autor into v_ult from public.mensajes where solicitud_id = s.id and not interno order by created_at desc, id desc limit 1;
+  if v_ult is not null and v_ult <> 'cliente' then return json_build_object('guardado', false); end if;
+
+  insert into public.mensajes (solicitud_id, autor, ia, texto) values (s.id, 'asesor', true, v_txt);
+  if p_estado = 'activa' then
+    update public.solicitudes set pendiente_equipo = false, ultimo_mensaje_at = now(), updated_at = now() where id = s.id;
+    return json_build_object('guardado', true);
+  end if;
+
+  update public.solicitudes set ia_estado = p_estado, ia_resumen = nullif(v_res, ''), pendiente_equipo = true,
+         ultimo_mensaje_at = now(), updated_at = now() where id = s.id;
+  insert into public.mensajes (solicitud_id, autor, ia, interno, texto)
+  values (s.id, 'asesor', true, true, case when p_estado = 'completa' then 'Datos recopilados por RG AI para cotizar:' else 'RG AI pasó el caso a un asesor:' end
+                                      || E'\n' || coalesce(nullif(v_res, ''), '(sin resumen)'));
+  insert into public.actividad (solicitud_id, tipo, detalle)
+  values (s.id, 'ia', case when p_estado = 'completa' then 'Datos completos: lista para cotizar' else 'Pasó el caso a un asesor' end);
+  perform public.notificar(
+    case when s.asignado_a is null then public.ids_rol(array['admin', 'asesor']) else array[s.asignado_a] || public.ids_rol(array['admin']) end,
+    case when p_estado = 'completa' then 'cotizar' else 'humano' end,
+    case when p_estado = 'completa' then 'Lista para cotizar · ' else 'El cliente necesita un asesor · ' end || public.codigo(s.numero),
+    btrim(s.nombre || ' ' || s.apellido) || coalesce(' · ' || nullif(v_res, ''), ''), s.id);
+  return json_build_object('guardado', true);
+end $$;
+
+-- El asesor apaga o vuelve a encender la IA en un caso
+create or replace function public.panel_ia(p_id uuid, p_activa boolean)
+returns json language plpgsql security definer set search_path = public as $$
+begin
+  perform public.exigir_equipo();
+  update public.solicitudes set ia_estado = case when p_activa then 'activa' else 'apagada' end, updated_at = now() where id = p_id;
+  if not found then raise exception 'NO_EXISTE'; end if;
+  insert into public.actividad (actor_id, solicitud_id, tipo, detalle) values (auth.uid(), p_id, 'ia', case when p_activa then 'RG AI activada' else 'RG AI apagada' end);
+  return json_build_object('ok', true);
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 5. Seguridad: RLS y permisos de ejecución
@@ -896,7 +970,7 @@ begin
              'panel_registrar_contacto', 'panel_clientes', 'panel_actividad', 'panel_resumen', 'panel_equipo', 'panel_cambiar_rol',
              'panel_eliminar_solicitud', 'panel_reclamar', 'panel_soltar', 'panel_cerrar', 'panel_finanzas', 'exigir_equipo', 'exigir_admin', 'crear_perfil', 'cliente_resumen', 'cliente_actualizar',
              'panel_venta_manual', 'panel_gasto_crear', 'panel_gasto_eliminar', 'panel_actividad_eliminar', 'panel_notificaciones',
-             'panel_notificaciones_leer', 'notificar', 'ids_rol', 'notif_solicitudes', 'notif_mensajes')
+             'panel_notificaciones_leer', 'notificar', 'ids_rol', 'notif_solicitudes', 'notif_mensajes', 'ia_contexto', 'ia_guardar', 'panel_ia')
   loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
@@ -931,9 +1005,12 @@ grant execute on function public.panel_gasto_eliminar(bigint) to authenticated;
 grant execute on function public.panel_actividad_eliminar(bigint, boolean) to authenticated;
 grant execute on function public.panel_notificaciones() to authenticated;
 grant execute on function public.panel_notificaciones_leer(bigint) to authenticated;
+grant execute on function public.panel_ia(uuid, boolean) to authenticated;
 -- rg_ai_registrar y datos_notificacion: solo service_role (Edge Functions), que no necesita grant explícito en Supabase.
 grant execute on function public.rg_ai_registrar(text, integer, integer, integer, integer) to service_role;
 grant execute on function public.datos_notificacion(uuid) to service_role;
+grant execute on function public.ia_contexto(uuid) to service_role;
+grant execute on function public.ia_guardar(uuid, text, text, text) to service_role;
 grant select on public.perfiles to service_role;  -- crear-usuario: enlace nuevo para alguien del equipo
 
 -- ---------------------------------------------------------------------------

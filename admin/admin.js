@@ -13,7 +13,7 @@
     solicitud_creada: 'Nueva solicitud', mensaje_cliente: 'Mensaje del cliente', mensaje_asesor: 'Respuesta al cliente',
     nota_interna: 'Nota interna', estado: 'Cambio de estado', asignacion: 'Asignación', contacto: 'Contacto', atendida: 'Atendida',
     equipo: 'Equipo', eliminada: 'Eliminada', reclamada: 'Caso reclamado', soltada: 'Devuelta a la bandeja', cerrada: 'Caso cerrado',
-    venta_manual: 'Venta registrada', gasto: 'Gasto', gasto_eliminado: 'Gasto eliminado'
+    venta_manual: 'Venta registrada', gasto: 'Gasto', gasto_eliminado: 'Gasto eliminado', ia: 'RG AI'
   };
   var SEGUROS = ['Seguro de Movilidad', 'Seguro de Hogar', 'Seguro de Salud', 'Seguro de Vida', 'Seguro Educativo', 'Seguro de Accidentes Personales',
     'Seguro Empresarial Multirriesgo', 'Seguro de Responsabilidad Civil', 'Seguro de Cumplimiento', 'Seguro de Transporte', 'Vida Grupo', 'ARL', 'Otro'];
@@ -622,9 +622,20 @@
     var hilo = el('div', { class: 'thread' });
     if (!s.mensajes.length) hilo.appendChild(el('p', { class: 'muted', text: 'Sin mensajes todavía.' }));
     s.mensajes.forEach(function (m) {
-      hilo.appendChild(el('div', { class: 'msg msg--' + (m.interno ? 'interno' : m.autor) }, m.texto,
-        el('small', { text: (m.interno ? 'Nota interna · ' : '') + (m.autor === 'cliente' ? s.nombre : (m.por || 'Equipo')) + ' · ' + fecha(m.fecha) })));
+      hilo.appendChild(el('div', { class: 'msg msg--' + (m.interno ? 'interno' : m.autor) + (m.ia && !m.interno ? ' msg--ia' : '') }, m.texto,
+        el('small', { text: (m.interno ? 'Nota interna · ' : '') + (m.autor === 'cliente' ? s.nombre : m.ia ? 'RG AI' : (m.por || 'Equipo')) + ' · ' + fecha(m.fecha) })));
     });
+
+    // RG AI: qué está haciendo en este caso y el interruptor para el equipo
+    var IA_TXT = { activa: 'RG AI está tomando los datos del cliente', completa: 'RG AI recogió los datos: lista para cotizar', humano: 'RG AI pasó el caso a un asesor', apagada: 'RG AI apagada en este caso' };
+    var ia = abierto && s.ia_estado ? el('div', { class: 'ia-caja ia-caja--' + s.ia_estado },
+      el('p', { class: 'ia-caja__top' }, ico(s.ia_estado === 'humano' ? 'alerta' : s.ia_estado === 'completa' ? 'check' : 'robot'), el('strong', { text: IA_TXT[s.ia_estado] || s.ia_estado }),
+        el('button', { class: 'link-btn', type: 'button', onclick: function () {
+          var activa = s.ia_estado !== 'activa';
+          rpc('panel_ia', { p_id: s.id, p_activa: activa }).then(function () { toast(activa ? 'RG AI activada en este caso.' : 'RG AI apagada en este caso.'); recargar(); }).catch(falla);
+        } }, s.ia_estado === 'activa' ? 'Apagar RG AI' : 'Activar RG AI')),
+      s.ia_resumen ? el('p', { class: 'ia-caja__res', text: s.ia_resumen }) : null,
+      s.ia_estado === 'activa' ? el('small', { class: 'muted', text: 'Si respondes al cliente, RG AI se retira sola.' }) : null) : null;
 
     var texto = el('textarea', { class: 'textarea', id: 'd-texto', maxlength: 4000, placeholder: 'Escribe tu respuesta al cliente…', 'aria-label': 'Mensaje' });
     texto.value = borrador;
@@ -690,7 +701,7 @@
           s.otras > 0 ? el('div', { class: 'kv' }, el('span', { text: 'Historial' }), el('a', { href: '#', text: s.otras + ' solicitud(es) más de este cliente', onclick: function (e) { e.preventDefault(); seleccion = null; ir('solicitudes', { q: s.email }); } })) : null,
           asignar ? el('div', {}, el('label', { class: 'label', for: 'd-asignado', text: 'Asignar (administración)' }), asignar) : null),
         contacto,
-        el('h3', { class: 'detail__sec' }, ico('chat'), 'Conversación'), hilo, actividad,
+        el('h3', { class: 'detail__sec' }, ico('chat'), 'Conversación'), ia, hilo, actividad,
         eliminar ? el('div', { style: 'margin-top:18px' }, eliminar) : null),
       composer));
     var body = detalle.querySelector('.detail__body');
@@ -826,7 +837,7 @@
   }
 
   // ---------- Notificaciones ----------
-  var TIPO_NOTIF = { nueva: 'solicitudes', mensaje: 'chat', venta: 'dinero', asignacion: 'usuario' };
+  var TIPO_NOTIF = { nueva: 'solicitudes', mensaje: 'chat', venta: 'dinero', asignacion: 'usuario', cotizar: 'check', humano: 'alerta' };
   function cargarNotifs() {
     return rpc('panel_notificaciones').then(function (n) { notifs = n; pintarCampana(); }).catch(function () {});
   }
