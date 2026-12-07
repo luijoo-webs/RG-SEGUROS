@@ -489,3 +489,6 @@ a { color: var(--navy); }
 .ia-caja__top .link-btn { margin-left: auto; }
 .ia-caja__res { margin: 8px 0 0; white-space: pre-wrap; font-size: .9rem; }
 .ia-caja small { display: block; margin-top: 6px; }
+
+/* Administración: asignar casos desde la bandeja */
+.q > .select { width: 100%; margin-top: 8px; }
