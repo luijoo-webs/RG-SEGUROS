@@ -15,9 +15,6 @@
     equipo: 'Equipo', eliminada: 'Eliminada', reclamada: 'Caso reclamado', soltada: 'Devuelta a la bandeja', cerrada: 'Caso cerrado',
     venta_manual: 'Venta registrada', gasto: 'Gasto', gasto_eliminado: 'Gasto eliminado', ia: 'RG AI'
   };
-  var SEGUROS = ['Seguro de Movilidad', 'Seguro de Hogar', 'Seguro de Salud', 'Seguro de Vida', 'Seguro Educativo', 'Seguro de Accidentes Personales',
-    'Seguro Empresarial Multirriesgo', 'Seguro de Responsabilidad Civil', 'Seguro de Cumplimiento', 'Seguro de Transporte', 'Vida Grupo', 'ARL', 'Otro'];
-  var CATEGORIAS = ['Arriendo', 'Nómina', 'Servicios', 'Publicidad', 'Transporte', 'Papelería', 'Impuestos', 'Tecnología', 'Otros'];
 
   // ---------- Utilidades DOM (texto seguro) ----------
   function el(tag, attrs) {
@@ -195,7 +192,7 @@
     });
     var grupos = [
       ['Día a día', [['solicitudes', 'Solicitudes', 'solicitudes'], ['clientes', 'Clientes', 'clientes'], ['actividad', 'Actividad', 'actividad']]],
-      ['Administración', [['resumen', 'Resumen', 'inicio', true], ['finanzas', 'Finanzas', 'finanzas', true], ['supervisar', 'Supervisar', 'supervisar', true], ['equipo', 'Equipo', 'equipo', true]]]
+      ['Administración', [['resumen', 'Resumen', 'inicio', true], ['supervisar', 'Supervisar', 'supervisar', true], ['equipo', 'Equipo', 'equipo', true]]]
     ];
     badge = el('span', { class: 'badge', hidden: true, title: 'Solicitudes por reclamar' });
     grupos.forEach(function (g) {
@@ -208,7 +205,6 @@
         side.appendChild(nav[it[0]]);
       });
     });
-    side.appendChild(el('button', { class: 'adm__nav adm__nav--accion', type: 'button', onclick: function () { side.classList.remove('is-open'); dialogoVenta(); } }, ico('mas'), el('span', { text: 'Registrar venta' })));
     campana = el('button', { class: 'icon-btn campana', type: 'button', 'aria-label': 'Notificaciones', 'aria-expanded': 'false', onclick: abrirNotifs }, ico('campana'), el('span', { class: 'campana__n', hidden: true }));
     live = el('span', { class: 'live' }, el('i'), el('span', { text: 'Conectando…' }));
     avisos = 'Notification' in window ? el('button', { class: 'adm__avisos', type: 'button', onclick: function () {
@@ -263,7 +259,7 @@
     vista = v;
     Object.keys(nav).forEach(function (k) { if (k === v) nav[k].setAttribute('aria-current', 'page'); else nav[k].removeAttribute('aria-current'); });
     vaciar(main).appendChild(el('p', { class: 'muted', text: 'Cargando…' }));
-    var vistas = { resumen: verResumen, finanzas: verFinanzas, supervisar: verSupervisar, solicitudes: verSolicitudes, clientes: verClientes, actividad: verActividad, equipo: verEquipo };
+    var vistas = { resumen: verResumen, supervisar: verSupervisar, solicitudes: verSolicitudes, clientes: verClientes, actividad: verActividad, equipo: verEquipo };
     return (vistas[v] || verSolicitudes)(opciones).catch(falla);
   }
 
@@ -279,7 +275,7 @@
         stat(r.sin_responder, 'Clientes esperan respuesta', r.sin_responder > 0 ? 'stat--alert' : '', 'chat'),
         stat(r.en_cola, 'En la bandeja sin reclamar', r.en_cola > 0 ? 'stat--alert' : '', 'solicitudes'),
         stat(r.tasa_cierre == null ? null : r.tasa_cierre + ' %', 'Tasa de cierre', 'stat--azul', 'meta'),
-        stat(plata(r.comisiones, true), 'Comisiones del periodo', 'stat--oro', 'dinero')));
+        stat(r.ganadas, 'Ventas cerradas', 'stat--oro', 'dinero')));
       var mini = function (n, t) { return el('div', { class: 'stat' }, el('b', { text: n == null ? '—' : String(n) }), el('span', { text: t })); };
       main.appendChild(el('div', { class: 'stats stats--mini' },
         mini(r.total, 'Solicitudes del periodo'), mini(r.abiertas, 'Abiertas ahora'),
@@ -519,7 +515,7 @@
     var motivo = el('select', { class: 'select', id: 'c-motivo', required: true }, [el('option', { value: '', text: 'Elige un motivo' })].concat(MOTIVOS.map(function (m) { return el('option', { value: m, text: m }); })));
     var nota = el('textarea', { class: 'textarea', id: 'c-nota', maxlength: 240, placeholder: 'Detalle (opcional)' });
     var dlg = el('dialog', { class: 'modal', 'aria-labelledby': 'c-titulo' });
-    var enviar = el('button', { class: venta ? 'btn btn--yellow' : 'btn', type: 'submit', text: venta ? 'Registrar venta' : 'Cerrar sin venta' });
+    var enviar = el('button', { class: venta ? 'btn btn--yellow' : 'btn', type: 'submit', text: venta ? 'Cerrar con venta' : 'Cerrar sin venta' });
     dlg.appendChild(el('form', { class: 'modal__form', onsubmit: function (e) {
       e.preventDefault(); err.hidden = true; enviar.disabled = true;
       var args = venta ? { p_id: s.id, p_resultado: 'ganada', p_prima: Number(prima.value), p_comision: Number(comision.value), p_aseguradora: aseg.value }
@@ -708,134 +704,6 @@
     if (!mismo) body.scrollTop = body.scrollHeight;
   }
 
-  // ---------- Finanzas (solo admin) ----------
-  var diasFin = 365;
-  function verFinanzas() {
-    return rpc('panel_finanzas', { p_dias: diasFin }).then(function (f) {
-      var sel = el('select', { class: 'select', 'aria-label': 'Periodo', onchange: function () { diasFin = Number(this.value); ir('finanzas'); } },
-        [[30, 'Últimos 30 días'], [90, 'Últimos 90 días'], [365, 'Último año'], [730, 'Últimos 2 años']].map(function (d) { return el('option', { value: d[0], selected: d[0] === diasFin, text: d[1] }); }));
-      var csv = el('button', { class: 'btn btn--line btn--sm', type: 'button', disabled: !f.lista.length, onclick: function () { exportarCsv(f.lista); } }, ico('descargar'), 'Exportar ventas');
-      var nuevaVenta = el('button', { class: 'btn btn--yellow btn--sm', type: 'button', onclick: function () { dialogoVenta(); } }, ico('mas'), 'Registrar venta');
-      var nuevoGasto = el('button', { class: 'btn btn--sm', type: 'button', onclick: function () { dialogoGasto(); } }, ico('mas'), 'Añadir gasto');
-      vaciar(main).appendChild(cabecera('Ventas, gastos y comisiones', 'Finanzas', [nuevaVenta, nuevoGasto, sel, csv]));
-      var utilidad = (Number(f.comisiones) || 0) - (Number(f.gastos) || 0);
-      main.appendChild(el('div', { class: 'stats' },
-        stat(plata(f.comisiones, true), 'Comisiones de RG', 'stat--oro', 'dinero'),
-        stat(plata(f.gastos, true), 'Gastos', '', 'doc'),
-        stat(plata(utilidad, true), utilidad < 0 ? 'Pérdida (comisiones − gastos)' : 'Utilidad (comisiones − gastos)', utilidad < 0 ? 'stat--rojo' : 'stat--azul', 'tendencia'),
-        stat(f.ventas, 'Pólizas vendidas', '', 'escudo')));
-      var mini = function (n, t) { return el('div', { class: 'stat' }, el('b', { text: n == null ? '—' : String(n) }), el('span', { text: t })); };
-      main.appendChild(el('div', { class: 'stats stats--mini' },
-        mini(plata(f.ticket, true), 'Prima promedio'),
-        mini(f.pct_comision == null ? null : String(f.pct_comision).replace('.', ',') + ' %', 'Comisión promedio'),
-        mini(plata(f.primas, true), 'Primas vendidas'),
-        mini(f.tasa_cierre == null ? null : String(f.tasa_cierre).replace('.', ',') + ' %', 'Tasa de cierre'),
-        mini(f.cotizadas, 'Cotizaciones abiertas'),
-        mini(f.perdidas, 'Cerradas sin venta')));
-      if (!f.ventas) main.appendChild(el('div', { class: 'empty', style: 'margin-bottom:18px', text: 'Aún no hay ventas en este periodo. Aparecen cuando un asesor cierra un caso con venta o cuando registras una venta con «Registrar venta».' }));
-
-      var tope = Math.max.apply(null, [1].concat(f.por_mes.map(function (m) { return Number(m.comisiones) || 0; })));
-      var meses = el('div', { class: 'mbars', role: 'img', 'aria-label': 'Comisiones por mes' }, f.por_mes.map(function (m) {
-        var b = el('i'); b.style.height = ((Number(m.comisiones) || 0) / tope * 100) + '%';
-        var nombre = new Date(m.mes + '-15T12:00:00Z').toLocaleDateString('es-CO', { month: 'short', timeZone: 'America/Bogota' });
-        return el('div', { title: m.mes + ': ' + plata(m.comisiones) + ' en ' + m.ventas + ' venta(s)' }, el('small', { text: m.comisiones > 0 ? plata(m.comisiones, true) : '' }), el('span', {}, b), el('em', { text: nombre }));
-      }));
-      var asesores = el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ['Asesor', 'Ventas', 'Sin venta', 'Primas', 'Comisiones', 'Resolución'].map(function (t) { return el('th', { scope: 'col', text: t }); }))),
-        el('tbody', {}, f.por_asesor.length ? f.por_asesor.map(function (a) {
-          return el('tr', {}, el('td', { text: a.nombre || '—' }), el('td', { text: String(a.ventas) }), el('td', { text: String(a.perdidas) }), el('td', { text: plata(a.primas) }), el('td', {}, el('b', { text: plata(a.comisiones) })), el('td', { text: a.resolucion_horas == null ? '—' : horas(a.resolucion_horas) }));
-        }) : el('tr', {}, el('td', { colspan: 6, class: 'muted', text: 'Sin cierres en el periodo.' }))));
-      var ventas = el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ['Fecha', 'Código', 'Cliente', 'Seguro', 'Aseguradora', 'Prima', 'Comisión', 'Asesor'].map(function (t) { return el('th', { scope: 'col', text: t }); }))),
-        el('tbody', {}, f.lista.slice(0, 50).map(function (v) {
-          return el('tr', {}, el('td', { text: fecha(v.fecha, true) }), el('td', {}, el('b', { text: v.codigo }), v.origen === 'manual' ? el('small', { class: 'muted', text: ' · panel' }) : null), el('td', { text: v.cliente }), el('td', { class: 'muted', text: (v.seguros || []).join(', ') }),
-            el('td', { text: v.aseguradora || '—' }), el('td', { text: plata(v.prima) }), el('td', {}, el('b', { text: plata(v.comision) })), el('td', { class: 'muted', text: v.asesor || '—' }));
-        })));
-      main.appendChild(el('div', { class: 'grid2' },
-        el('section', { class: 'card', style: 'grid-column:1/-1' }, el('h2', { text: 'Comisiones por mes (últimos 12 meses)' }), meses),
-        el('section', { class: 'card' }, el('h2', { text: 'Comisiones por aseguradora' }), hbars(f.por_aseguradora, 'aseguradora', 'comisiones', plata)),
-        el('section', { class: 'card' }, el('h2', { text: 'Ventas por tipo de seguro' }), hbars(f.por_seguro, 'seguro', 'n')),
-        el('section', { class: 'card' }, el('h2', { text: 'Por qué se pierden casos' }), hbars(f.motivos, 'motivo', 'n')),
-        el('section', { class: 'card' }, el('h2', { text: 'Resultado por asesor' }), el('div', { class: 'table-wrap' }, asesores)),
-        f.lista.length ? el('section', { class: 'card', style: 'grid-column:1/-1' }, el('h2', { text: 'Últimas ventas' }), el('div', { class: 'table-wrap' }, ventas)) : null,
-        el('section', { class: 'card', style: 'grid-column:1/-1' },
-          el('div', { class: 'card__head' }, el('h2', { text: 'Gastos del periodo' }), el('button', { class: 'btn btn--line btn--sm', type: 'button', onclick: function () { dialogoGasto(); } }, ico('mas'), 'Añadir gasto')),
-          f.gastos_lista.length ? el('div', { class: 'grid2' },
-            el('div', {}, hbars(f.gastos_por_categoria, 'categoria', 'valor', plata)),
-            el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
-              el('thead', {}, el('tr', {}, ['Fecha', 'Concepto', 'Categoría', 'Valor', ''].map(function (t) { return el('th', { scope: 'col', text: t }); }))),
-              el('tbody', {}, f.gastos_lista.map(function (g) {
-                return el('tr', {}, el('td', { text: fecha(g.fecha + 'T12:00:00-05:00', true) }), el('td', { text: g.concepto }), el('td', { class: 'muted', text: g.categoria }),
-                  el('td', {}, el('b', { text: plata(g.valor) })),
-                  el('td', {}, el('button', { class: 'icon-btn icon-btn--danger', type: 'button', title: 'Eliminar gasto', 'aria-label': 'Eliminar gasto ' + g.concepto, onclick: function () {
-                    if (!window.confirm('¿Eliminar el gasto «' + g.concepto + '» de ' + plata(g.valor) + '?')) return;
-                    rpc('panel_gasto_eliminar', { p_id: g.id }).then(function () { toast('Gasto eliminado.'); ir('finanzas'); }).catch(falla);
-                  } }, ico('basura'))));
-              })))))
-            : el('div', { class: 'empty', text: 'Sin gastos registrados en este periodo. Usa «Añadir gasto» para llevar arriendo, nómina, publicidad y demás.' }))));
-    });
-  }
-
-  // ---------- Registrar venta y gasto (ventanas) ----------
-  function ventana(titulo, eyebrow, campos, textoBoton, enviarFn, claseBoton) {
-    var err = el('p', { class: 'alert alert--error', role: 'alert', hidden: true });
-    var dlg = el('dialog', { class: 'modal', 'aria-labelledby': 'v-titulo' });
-    var enviar = el('button', { class: 'btn ' + (claseBoton || ''), type: 'submit', text: textoBoton });
-    dlg.appendChild(el('form', { class: 'modal__form', onsubmit: function (e) {
-      e.preventDefault(); err.hidden = true; enviar.disabled = true;
-      enviarFn().then(function () { dlg.close(); }).catch(function (x) { err.textContent = mensajeError(x); err.hidden = false; enviar.disabled = false; });
-    } },
-      el('p', { class: 'eyebrow', text: eyebrow }),
-      el('h2', { class: 'h1', id: 'v-titulo', style: 'font-size:1.3rem', text: titulo }),
-      el('div', { class: 'modal__campos' }, campos), err,
-      el('div', { class: 'modal__acciones' }, el('button', { class: 'btn btn--line', type: 'button', text: 'Cancelar', onclick: function () { dlg.close(); } }), enviar)));
-    dlg.addEventListener('close', function () { dlg.remove(); });
-    document.body.appendChild(dlg);
-    dlg.showModal();
-    var primero = dlg.querySelector('input, select'); if (primero) primero.focus();
-  }
-  function campo(id, etiqueta, control) { control.id = id; return el('div', {}, el('label', { class: 'label', for: id, text: etiqueta }), control); }
-  function hoy() { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }); }
-
-  function dialogoVenta() {
-    var nombre = el('input', { class: 'input', maxlength: 100, required: true, autocomplete: 'off' });
-    var apellido = el('input', { class: 'input', maxlength: 100, autocomplete: 'off' });
-    var tel = el('input', { class: 'input', type: 'tel', maxlength: 20, inputmode: 'tel', autocomplete: 'off' });
-    var mail = el('input', { class: 'input', type: 'email', maxlength: 150, autocomplete: 'off', placeholder: 'Opcional' });
-    var seguro = el('select', { class: 'select', required: true }, [el('option', { value: '', text: 'Elige el seguro' })].concat(SEGUROS.map(function (x) { return el('option', { value: x, text: x }); })));
-    var aseg = el('input', { class: 'input', maxlength: 80, required: true, autocomplete: 'off', placeholder: 'Compañía que emite la póliza' });
-    var prima = el('input', { class: 'input', type: 'number', min: 1, step: 1, required: true, inputmode: 'numeric' });
-    var comision = el('input', { class: 'input', id: 'v-com', type: 'number', min: 0, step: 1, required: true, inputmode: 'numeric' });
-    var pct = el('small', { class: 'muted' });
-    var calc = function () { var p = Number(prima.value), c = Number(comision.value); pct.textContent = p > 0 && c >= 0 ? (c / p * 100).toFixed(1).replace('.', ',') + ' % de la prima' : ''; };
-    prima.addEventListener('input', calc); comision.addEventListener('input', calc);
-    var dia = el('input', { class: 'input', type: 'date', required: true, value: hoy(), max: hoy() });
-    var asesor = yo.rol === 'admin' ? el('select', { class: 'select' }, equipo.filter(function (p) { return p.rol === 'admin' || p.rol === 'asesor'; })
-      .map(function (p) { return el('option', { value: p.id, selected: p.id === yo.id, text: (p.nombre || p.email) + (p.id === yo.id ? ' (yo)' : '') }); })) : null;
-    ventana('Registrar venta', 'Venta fuera de la web: oficina, referido o renovación', [
-      campo('v-nombre', 'Nombre del cliente', nombre), campo('v-apellido', 'Apellido', apellido),
-      campo('v-tel', 'Teléfono', tel), campo('v-mail', 'Correo', mail),
-      campo('v-seguro', 'Seguro', seguro), campo('v-aseg', 'Aseguradora', aseg),
-      campo('v-prima', 'Prima anual (COP)', prima), el('div', {}, el('label', { class: 'label', for: 'v-com', text: 'Comisión de RG (COP)' }), comision, pct),
-      campo('v-fecha', 'Fecha de la venta', dia), asesor ? campo('v-asesor', 'Asesor que vendió', asesor) : null
-    ], 'Registrar venta', function () {
-      return rpc('panel_venta_manual', { p_nombre: nombre.value, p_apellido: apellido.value, p_telefono: tel.value, p_email: mail.value, p_seguro: seguro.value,
-        p_aseguradora: aseg.value, p_prima: Number(prima.value), p_comision: Number(comision.value), p_fecha: dia.value || null, p_asesor: asesor ? asesor.value : null })
-        .then(function (r) { toast('¡Venta registrada! ' + r.codigo); if (vista === 'finanzas' || vista === 'resumen' || vista === 'actividad') ir(vista); });
-    }, 'btn--yellow');
-  }
-
-  function dialogoGasto() {
-    var concepto = el('input', { class: 'input', maxlength: 160, required: true, autocomplete: 'off', placeholder: 'Ej.: arriendo de diciembre' });
-    var cat = el('select', { class: 'select' }, CATEGORIAS.map(function (c) { return el('option', { value: c, text: c }); }));
-    var valor = el('input', { class: 'input', type: 'number', min: 1, step: 1, required: true, inputmode: 'numeric' });
-    var dia = el('input', { class: 'input', type: 'date', required: true, value: hoy() });
-    ventana('Añadir gasto', 'Gastos de la agencia', [
-      campo('g-concepto', 'Concepto', concepto), campo('g-cat', 'Categoría', cat), campo('g-valor', 'Valor (COP)', valor), campo('g-fecha', 'Fecha', dia)
-    ], 'Guardar gasto', function () {
-      return rpc('panel_gasto_crear', { p_concepto: concepto.value, p_valor: Number(valor.value), p_categoria: cat.value, p_fecha: dia.value || null })
-        .then(function () { toast('Gasto guardado.'); if (vista === 'finanzas') ir('finanzas'); });
-    });
-  }
-
   // ---------- Notificaciones ----------
   var TIPO_NOTIF = { nueva: 'solicitudes', mensaje: 'chat', venta: 'dinero', asignacion: 'usuario', cotizar: 'check', humano: 'alerta' };
   function cargarNotifs() {
@@ -877,12 +745,6 @@
     setTimeout(function () { document.addEventListener('click', fuera, true); document.addEventListener('keydown', esc); }, 0);
     cargarNotifs().then(function () { if (lista.isConnected) pintar(); });
   }
-  function exportarCsv(lista) {
-    descargarCsv('ventas-rg', [['Fecha', 'Código', 'Cliente', 'Seguros', 'Aseguradora', 'Prima', 'Comisión', 'Asesor']].concat(lista.map(function (v) {
-      return [String(v.fecha).slice(0, 10), v.codigo, v.cliente, (v.seguros || []).join(', '), v.aseguradora, v.prima, v.comision, v.asesor];
-    })));
-  }
-  // CSV con ";" y BOM para que Excel en español lo abra con tildes y columnas correctas
   function descargarCsv(nombre, filas) {
     var c = function (x) { x = x == null ? '' : String(x); if (/^[=+\-@]/.test(x)) x = "'" + x; return /[;"\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
     var blob = new Blob(['﻿' + filas.map(function (f) { return f.map(c).join(';'); }).join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -934,7 +796,7 @@
           el('div', { class: 'sup__nums' },
             num(d.a.asignadas, 'Reclamadas'), num(d.casos.length, 'Abiertas ahora'),
             num(d.f.ventas, 'Ventas'), num(d.f.perdidas, 'Sin venta'),
-            num(plata(d.f.comisiones, true), 'Comisiones'), num(d.a.respuesta_horas == null ? null : d.a.respuesta_horas + ' h', '1.ª respuesta'),
+            num(d.a.respuesta_horas == null ? null : d.a.respuesta_horas + ' h', '1.ª respuesta'),
             num(horas(d.f.resolucion_horas), 'Resolución')),
           d.casos.length ? el('div', { class: 'chips' }, d.casos.map(function (s) {
             return el('button', { class: 'chip chip--btn', type: 'button', title: s.nombre + ' ' + s.apellido + ' · ' + ESTADOS[s.estado], text: s.codigo + ' · ' + ESTADOS[s.estado],
@@ -1073,7 +935,7 @@
       if (vista === 'solicitudes') {
         if (seleccion) abrirDetalle(seleccion);
         if (modo === 'bandeja' && !seleccion) pintarBandeja().catch(falla); else cargarLista().catch(falla);
-      } else if (vista === 'resumen' || vista === 'actividad' || vista === 'finanzas' || vista === 'supervisar') ir(vista);
+      } else if (vista === 'resumen' || vista === 'actividad' || vista === 'supervisar') ir(vista);
     }, 400);
   }
   function escucharCambios() {
