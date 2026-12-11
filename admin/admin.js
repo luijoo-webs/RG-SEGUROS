@@ -15,6 +15,9 @@
     equipo: 'Equipo', eliminada: 'Eliminada', reclamada: 'Caso reclamado', soltada: 'Devuelta a la bandeja', cerrada: 'Caso cerrado',
     venta_manual: 'Venta registrada', gasto: 'Gasto', gasto_eliminado: 'Gasto eliminado', ia: 'RG AI'
   };
+  var SEGUROS = ['Seguro de Movilidad', 'Seguro de Hogar', 'Seguro de Salud', 'Seguro de Vida', 'Seguro Educativo', 'Seguro de Accidentes Personales',
+    'Seguro Empresarial Multirriesgo', 'Seguro de Responsabilidad Civil', 'Seguro de Cumplimiento', 'Seguro de Transporte', 'Vida Grupo', 'ARL', 'Otro'];
+  var CATEGORIAS = ['Arriendo', 'Nómina', 'Servicios', 'Publicidad', 'Transporte', 'Papelería', 'Impuestos', 'Tecnología', 'Otros'];
 
   // ---------- Utilidades DOM (texto seguro) ----------
   function el(tag, attrs) {
@@ -59,12 +62,6 @@
     return d;
   }
   var COP = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
-  function plata(n, corta) {
-    if (n == null) return '—';
-    n = Number(n);
-    if (corta && Math.abs(n) >= 1e6) return '$' + (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace('.', ',') + ' M';
-    return COP.format(n);
-  }
   function horas(h) { return h == null ? '—' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' d'; }
   function hbars(lista, etiqueta, valor, fmt) {
     var tope = Math.max.apply(null, [1].concat(lista.map(function (x) { return Number(x[valor]) || 0; })));
@@ -275,7 +272,7 @@
         stat(r.sin_responder, 'Clientes esperan respuesta', r.sin_responder > 0 ? 'stat--alert' : '', 'chat'),
         stat(r.en_cola, 'En la bandeja sin reclamar', r.en_cola > 0 ? 'stat--alert' : '', 'solicitudes'),
         stat(r.tasa_cierre == null ? null : r.tasa_cierre + ' %', 'Tasa de cierre', 'stat--azul', 'meta'),
-        stat(r.ganadas, 'Ventas cerradas', 'stat--oro', 'dinero')));
+        stat(r.ganadas, 'Ventas del periodo', 'stat--oro', 'escudo')));
       var mini = function (n, t) { return el('div', { class: 'stat' }, el('b', { text: n == null ? '—' : String(n) }), el('span', { text: t })); };
       main.appendChild(el('div', { class: 'stats stats--mini' },
         mini(r.total, 'Solicitudes del periodo'), mini(r.abiertas, 'Abiertas ahora'),
@@ -334,6 +331,17 @@
   var ABIERTOS = ['nueva', 'en_gestion', 'cotizada'];
   function esAbierto(s) { return ABIERTOS.indexOf(s.estado) >= 0; }
   function esMio(s) { return s.asignado_a === yo.id; }
+  // Administración: asignar el caso a alguien del equipo (le llega un aviso) o devolverlo a la bandeja
+  function selectAsignar(s, id, alListo) {
+    return el('select', { class: 'select', id: id, 'aria-label': id ? null : 'Asignar ' + s.codigo + ' a un asesor', onchange: function () {
+      var v = this.value, sel = this, quien = equipo.filter(function (p) { return p.id === v; })[0];
+      sel.disabled = true;
+      rpc('panel_actualizar', v ? { p_id: s.id, p_asignado_a: v } : { p_id: s.id, p_quitar_asignacion: true })
+        .then(function () { toast(v ? s.codigo + ' asignado a ' + (quien.nombre || quien.email) + '. Ya le llegó el aviso.' : s.codigo + ' volvió a la bandeja.'); alListo(); })
+        .catch(function (e) { sel.disabled = false; falla(e); });
+    } }, [el('option', { value: '', text: id ? 'En la bandeja (sin asignar)' : 'Asignar a…' })].concat(equipo.filter(function (p) { return p.rol !== 'ninguno'; })
+      .map(function (p) { return el('option', { value: p.id, selected: p.id === s.asignado_a, text: (p.nombre || p.email) + (p.id === yo.id ? ' (yo)' : '') }); })));
+  }
   function puedoGestionar(s) { return yo.rol === 'admin' || esMio(s); }
   function chips(seguros) {
     return el('div', { class: 'chips' }, (seguros.length ? seguros : ['Asesoría general']).map(function (x) { return el('span', { class: 'chip', text: x.replace(/^Seguro (de |)/, '') }); }));
@@ -398,7 +406,7 @@
             el('p', { class: 'activo__eyebrow', text: 'Tu caso activo · ' + activo.codigo }),
             el('h2', { class: 'activo__nombre', text: activo.nombre + ' ' + activo.apellido }),
             chips(activo.seguros),
-            el('p', { class: 'activo__meta', text: 'Lo reclamaste ' + hace(activo.reclamada_at || activo.ultimo_mensaje_at) + (activo.pendiente_equipo ? ' · el cliente espera tu respuesta' : '') })),
+            el('p', { class: 'activo__meta', text: 'Es tuyo desde ' + hace(activo.reclamada_at || activo.ultimo_mensaje_at) + (activo.pendiente_equipo ? ' · el cliente espera tu respuesta' : '') })),
           el('button', { class: 'btn btn--yellow btn--grande', type: 'button', onclick: function () { abrirDetalle(activo.id); } }, 'Continuar el caso', ico('flecha'))));
       } else {
         zona.appendChild(el('section', { class: 'activo activo--libre', 'aria-label': 'Reclamar' },
@@ -420,10 +428,12 @@
           s.mensaje ? el('p', { class: 'q__msg', text: '“' + s.mensaje + (s.mensaje.length >= 180 ? '…' : '') + '”' }) : null,
           el('div', { class: 'q__acciones' },
             el('button', { class: 'btn btn--sm', type: 'button', disabled: bloqueado, title: bloqueado ? 'Primero cotiza o cierra tu caso activo' : null, text: 'Reclamar', onclick: function () { this.disabled = true; reclamar(s.id); } }),
-            el('button', { class: 'btn btn--line btn--sm', type: 'button', text: 'Ver', onclick: function () { abrirDetalle(s.id); } }))));
+            el('button', { class: 'btn btn--line btn--sm', type: 'button', text: 'Ver', onclick: function () { abrirDetalle(s.id); } })),
+          yo.rol === 'admin' ? selectAsignar(s, null, function () { pintarBandeja(); }) : null));
       });
       zona.appendChild(el('section', { class: 'bloque' },
         el('div', { class: 'bloque__head' }, el('h2', { text: 'Bandeja por reclamar' }),
+          yo.rol === 'admin' && cola.length ? el('span', { class: 'muted', text: 'Reclámalos tú o asígnalos con «Asignar a…».' }) : null,
           bloqueado ? el('span', { class: 'muted', text: 'Termina tu caso activo para reclamar otro.' }) : null),
         grid));
 
@@ -507,18 +517,13 @@
     var venta = resultado === 'ganada';
     var err = el('p', { class: 'alert alert--error', role: 'alert', hidden: true });
     var aseg = el('input', { class: 'input', id: 'c-aseg', maxlength: 80, required: true, autocomplete: 'off', placeholder: 'Ej.: la compañía que emite la póliza' });
-    var prima = el('input', { class: 'input', id: 'c-prima', type: 'number', min: 1, step: 1, required: true, inputmode: 'numeric' });
-    var comision = el('input', { class: 'input', id: 'c-comision', type: 'number', min: 0, step: 1, required: true, inputmode: 'numeric' });
-    var pct = el('small', { class: 'muted' });
-    var calc = function () { var p = Number(prima.value), c = Number(comision.value); pct.textContent = p > 0 && c >= 0 ? plata(c) + ' = ' + (c / p * 100).toFixed(1).replace('.', ',') + ' % de ' + plata(p) : ''; };
-    prima.addEventListener('input', calc); comision.addEventListener('input', calc);
     var motivo = el('select', { class: 'select', id: 'c-motivo', required: true }, [el('option', { value: '', text: 'Elige un motivo' })].concat(MOTIVOS.map(function (m) { return el('option', { value: m, text: m }); })));
     var nota = el('textarea', { class: 'textarea', id: 'c-nota', maxlength: 240, placeholder: 'Detalle (opcional)' });
     var dlg = el('dialog', { class: 'modal', 'aria-labelledby': 'c-titulo' });
     var enviar = el('button', { class: venta ? 'btn btn--yellow' : 'btn', type: 'submit', text: venta ? 'Cerrar con venta' : 'Cerrar sin venta' });
     dlg.appendChild(el('form', { class: 'modal__form', onsubmit: function (e) {
       e.preventDefault(); err.hidden = true; enviar.disabled = true;
-      var args = venta ? { p_id: s.id, p_resultado: 'ganada', p_prima: Number(prima.value), p_comision: Number(comision.value), p_aseguradora: aseg.value }
+      var args = venta ? { p_id: s.id, p_resultado: 'ganada', p_aseguradora: aseg.value }
         : { p_id: s.id, p_resultado: 'perdida', p_motivo: motivo.value + (nota.value.trim() ? ' – ' + nota.value.trim() : '') };
       sb.rpc('panel_cerrar', args).then(function (r) {
         if (r.error) { err.textContent = mensajeError(r.error); err.hidden = false; enviar.disabled = false; return; }
@@ -529,9 +534,7 @@
       el('p', { class: 'eyebrow', text: s.codigo + ' · ' + s.nombre + ' ' + s.apellido }),
       el('h2', { class: 'h1', id: 'c-titulo', style: 'font-size:1.3rem', text: venta ? 'Cerrar con venta' : 'Cerrar sin venta' }),
       venta ? el('div', { class: 'modal__campos' },
-        el('div', {}, el('label', { class: 'label', for: 'c-aseg', text: 'Aseguradora' }), aseg),
-        el('div', {}, el('label', { class: 'label', for: 'c-prima', text: 'Prima anual (COP)' }), prima),
-        el('div', {}, el('label', { class: 'label', for: 'c-comision', text: 'Comisión de RG (COP)' }), comision, pct))
+        el('div', {}, el('label', { class: 'label', for: 'c-aseg', text: 'Aseguradora' }), aseg))
         : el('div', { class: 'modal__campos' },
           el('div', {}, el('label', { class: 'label', for: 'c-motivo', text: 'Motivo' }), motivo),
           el('div', {}, el('label', { class: 'label', for: 'c-nota', text: 'Detalle' }), nota)),
@@ -589,7 +592,7 @@
     } else if (!abierto) {
       principales.appendChild(el('div', { class: 'cierre' + (s.estado === 'ganada' ? ' cierre--venta' : '') },
         s.estado === 'ganada'
-          ? [el('b', { text: 'Venta con ' + (s.aseguradora || '—') }), el('span', { text: 'Prima ' + plata(s.prima) + ' · Comisión ' + plata(s.comision) })]
+          ? [el('b', { text: 'Venta con ' + (s.aseguradora || '—') })]
           : [el('b', { text: 'Sin venta' }), el('span', { text: s.motivo_cierre || '' })]));
       if (gestiono) principales.appendChild(el('button', { class: 'link-btn link-btn--claro', type: 'button', text: 'Reabrir caso', onclick: function () {
         if (!window.confirm('¿Reabrir ' + s.codigo + '? Se borrarán los datos del cierre.')) return;
@@ -608,12 +611,7 @@
       pasos, principales);
 
     // Solo la administración reasigna
-    var asignar = yo.rol === 'admin' ? el('select', { class: 'select', id: 'd-asignado', onchange: function () {
-      var v = this.value;
-      rpc('panel_actualizar', v ? { p_id: s.id, p_asignado_a: v } : { p_id: s.id, p_quitar_asignacion: true })
-        .then(function () { toast('Asignación actualizada.'); recargar(); }).catch(falla);
-    } }, [el('option', { value: '', text: 'En la bandeja (sin asignar)' })].concat(equipo.filter(function (p) { return p.rol !== 'ninguno'; })
-      .map(function (p) { return el('option', { value: p.id, selected: p.id === s.asignado_a, text: p.nombre || p.email }); }))) : null;
+    var asignar = yo.rol === 'admin' ? selectAsignar(s, 'd-asignado', recargar) : null;
 
     var hilo = el('div', { class: 'thread' });
     if (!s.mensajes.length) hilo.appendChild(el('p', { class: 'muted', text: 'Sin mensajes todavía.' }));
@@ -695,7 +693,7 @@
           el('div', { class: 'kv' }, el('span', { text: 'Teléfono' }), copiable(s.telefono)),
           el('div', { class: 'kv' }, el('span', { text: 'Autorización de datos' }), fecha(s.autorizacion_at)),
           s.otras > 0 ? el('div', { class: 'kv' }, el('span', { text: 'Historial' }), el('a', { href: '#', text: s.otras + ' solicitud(es) más de este cliente', onclick: function (e) { e.preventDefault(); seleccion = null; ir('solicitudes', { q: s.email }); } })) : null,
-          asignar ? el('div', {}, el('label', { class: 'label', for: 'd-asignado', text: 'Asignar (administración)' }), asignar) : null),
+          asignar ? el('div', {}, el('label', { class: 'label', for: 'd-asignado', text: 'Asignar a un asesor' }), asignar) : null),
         contacto,
         el('h3', { class: 'detail__sec' }, ico('chat'), 'Conversación'), ia, hilo, actividad,
         eliminar ? el('div', { style: 'margin-top:18px' }, eliminar) : null),
@@ -745,6 +743,7 @@
     setTimeout(function () { document.addEventListener('click', fuera, true); document.addEventListener('keydown', esc); }, 0);
     cargarNotifs().then(function () { if (lista.isConnected) pintar(); });
   }
+  // CSV con ";" y BOM para que Excel en español lo abra con tildes y columnas correctas
   function descargarCsv(nombre, filas) {
     var c = function (x) { x = x == null ? '' : String(x); if (/^[=+\-@]/.test(x)) x = "'" + x; return /[;"\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
     var blob = new Blob(['﻿' + filas.map(function (f) { return f.map(c).join(';'); }).join('\r\n')], { type: 'text/csv;charset=utf-8' });

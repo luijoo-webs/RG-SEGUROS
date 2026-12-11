@@ -458,8 +458,9 @@ begin
   if v.id is null then raise exception 'NO_EXISTE'; end if;
   if public.rol_actual() <> 'admin' and v.asignado_a is distinct from auth.uid() then raise exception 'NO_ES_TU_CASO'; end if;
   if p_resultado = 'ganada' then
-    if p_prima is null or p_prima <= 0 or p_prima > 100000000000 then raise exception 'PRIMA_INVALIDA'; end if;
-    if p_comision is null or p_comision < 0 or p_comision > p_prima then raise exception 'COMISION_INVALIDA'; end if;
+    -- prima y comisión son opcionales (el panel ya no las pide); si llegan, se validan
+    if p_prima is not null and (p_prima <= 0 or p_prima > 100000000000) then raise exception 'PRIMA_INVALIDA'; end if;
+    if p_comision is not null and (p_comision < 0 or p_comision > coalesce(p_prima, p_comision)) then raise exception 'COMISION_INVALIDA'; end if;
     if v_aseg = '' then raise exception 'FALTA_ASEGURADORA'; end if;
   elsif p_resultado = 'perdida' then
     if v_mot = '' then raise exception 'FALTA_MOTIVO'; end if;
@@ -844,7 +845,7 @@ begin
   end if;
   if new.estado = 'ganada' and (tg_op = 'INSERT' or old.estado is distinct from 'ganada') then
     perform public.notificar(public.ids_rol(array['admin']), 'venta', 'Venta cerrada · ' || v_cod,
-      v_cli || ' · ' || coalesce(new.aseguradora, '') || ' · comisión $' || replace(to_char(coalesce(new.comision, 0), 'FM999,999,999,999'), ',', '.')
+      v_cli || coalesce(' · ' || nullif(new.aseguradora, ''), '')
         || coalesce(' · ' || (select nombre from public.perfiles where id = new.asignado_a), ''), new.id);
   end if;
   if tg_op = 'UPDATE' and new.asignado_a is not null and new.asignado_a is distinct from old.asignado_a and new.asignado_a is distinct from auth.uid() then
